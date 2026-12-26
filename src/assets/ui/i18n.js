@@ -2322,7 +2322,7 @@ const WRITTEN = ".shell-box, .notes-md";
 
 const texts = new WeakMap();
 const attrs = new WeakMap();
-const ATTRS = ["placeholder", "title", "aria-label", "data-kf-tip"];
+const ATTRS = ["placeholder", "title", "aria-label", "data-kf-tip", "data-col"];
 let on = false;
 
 function sayText(node) {

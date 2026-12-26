@@ -935,7 +935,7 @@ pre.scroll-box { max-height: 420px; padding: 10px; font-size: 0.78rem; white-spa
   -webkit-tap-highlight-color: transparent; touch-action: manipulation;
 }
 .term-key.armed { background: var(--ink); color: var(--paper); font-weight: 800; }
-@media (min-width: 900px) {
+@media (min-width: 1101px) {
   /* Desktop: every terminal key visible, never clipped behind a fade. */
   .term-toolbar { flex-wrap: wrap; overflow: visible; -webkit-mask-image: none; mask-image: none; }
 }
@@ -1323,14 +1323,14 @@ body.popout-mode #main-toolbar { display: none !important; }
 
 /* ------------------------------------------------------------------ 6. RESPONSIVE */
 
-/* ---- Desktop (>=901): panels never shrink below their content ----
+/* ---- Desktop (>=1101): panels never shrink below their content ----
    .main-scroll is a flex column; with min-height:0 on .panel (empty-space
    round) panels compressed when the viewport was shorter than the page,
    so card content (Tag Colors form, Notes) spilled over the card below.
    Children keep natural height and the column scrolls instead. Gaps grow
    past the 4px offset shadow so neighbouring borders stop reading as one
-   heavy double frame. Mobile (<=900) is untouched. */
-@media (min-width: 901px) {
+   heavy double frame. Smaller screens (<=1100) are untouched. */
+@media (min-width: 1101px) {
   .main-scroll { gap: 20px; }
   .main-scroll > * { flex: 0 0 auto; }
   .gauge-grid, .metric-grid, .spec-grid { gap: 18px; }
@@ -1351,8 +1351,14 @@ body.popout-mode #main-toolbar { display: none !important; }
   .main-toolbar { padding: 10px 24px 4px; }
 }
 
-/* ---- Phone / small tablet (<=900): drawer nav, one-row bar, 44px controls ---- */
-@media (max-width: 900px) {
+/* The actions as one menu are for small screens only. */
+@media (min-width: 1101px) {
+  #main-toolbar-actions > .compact-actions { display: none; }
+}
+
+/* ---- Phone and tablet (<=1100): drawer nav, one-row bar, 44px controls.
+   What only phones (<=640) or only tablets get follows below. ---- */
+@media (max-width: 1100px) {
   html, body { overflow-x: hidden; }
   body { overflow-y: auto; }
 
@@ -1367,16 +1373,20 @@ body.popout-mode #main-toolbar { display: none !important; }
     --gutter: 14px;
     --gutter-main: 14px;
     --dock-head-h: 44px;
+    --bar-h: 56px;
   }
 
   .pve-shell { height: auto; min-height: 100dvh; grid-template-rows: auto 1fr auto; }
   .pve-shell.dock-collapsed { grid-template-rows: auto 1fr var(--dock-head-h); }
-  .pve-body { grid-template-columns: minmax(0, 1fr); }
+  .pve-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .splitter-v, .splitter-h { display: none; }
   .mobile-only { display: inline-flex; align-items: center; justify-content: center; }
 
   /* Top bar: exactly one row at 360/390/430 */
-  .pve-topbar { height: 60px; min-height: 60px; padding: 6px 12px; gap: 6px; flex-wrap: nowrap !important; }
+  .pve-topbar { height: var(--bar-h); min-height: var(--bar-h); padding: 6px 12px; gap: 6px; flex-wrap: nowrap !important; }
+  /* menu and search are tools of the bar, not actions: no frame */
+  .pve-topbar .icon-btn { border-color: transparent; background: transparent; }
+  #open-tree-btn { margin-left: -8px; }
   .pve-topbar-left { flex: 0 1 auto; min-width: 0; gap: 6px; flex-wrap: nowrap; }
   .pve-topbar-right { flex: 0 0 auto; margin-left: auto; gap: 6px; flex-wrap: nowrap; }
   .brand { flex: 0 1 auto; min-width: 0; gap: 5px; overflow: hidden; }
@@ -1402,7 +1412,7 @@ body.popout-mode #main-toolbar { display: none !important; }
 
   /* Tree becomes a drawer under the bar */
   .pve-tree-pane {
-    position: fixed; top: 60px; bottom: 0; left: 0;
+    position: fixed; top: var(--bar-h); bottom: 0; left: 0;
     width: min(340px, 88vw); height: auto; z-index: 30;
     display: flex; flex-direction: column;
     transform: translateX(-105%);
@@ -1432,20 +1442,33 @@ body.popout-mode #main-toolbar { display: none !important; }
     position: fixed; left: var(--gutter); bottom: 8px; z-index: 40;
     height: 28px; min-height: 28px; max-width: calc(100vw - 32px);
   }
-  .tree-backdrop { top: 60px; }
+  .tree-backdrop { top: var(--bar-h); }
   .tree-row, .tree-item, .tree-item-btn { min-height: 44px; }
   .tree-caret { min-height: 44px; }
   .tree-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* Context pane: horizontal chip scroller with edge fade */
-  .pve-context-pane { border-right: none; border-bottom: 1px solid var(--border); }
+  .pve-shell, .pve-body { overflow: visible; }
+  .pve-context-pane {
+    position: sticky; top: 0; z-index: 15;
+    border-right: none; border-bottom: 1px solid var(--border);
+  }
+  .pve-context-pane::before, .pve-context-pane::after {
+    position: absolute; top: 0; bottom: 0; z-index: 1; width: 44px;
+    display: flex; align-items: center;
+    font: 700 1.3rem/1 var(--font-body); color: var(--text);
+    pointer-events: none; opacity: 0; transition: opacity 0.15s ease;
+  }
+  .pve-context-pane::before { content: "\2039"; left: 0; padding-left: 8px; background: linear-gradient(90deg, var(--surface) 45%, transparent); }
+  .pve-context-pane::after { content: "\203A"; right: 0; justify-content: flex-end; padding-right: 8px; background: linear-gradient(270deg, var(--surface) 45%, transparent); }
+  .pve-context-pane.more-before::before, .pve-context-pane.more-after::after { opacity: 1; }
   /* the page heading right below says the same */
   .pve-context-pane .pane-header { display: none; }
   .context-nav {
-    flex: 0 0 auto; height: 56px;
+    flex: 0 0 auto; height: 50px;
     flex-direction: row; flex-wrap: nowrap;
-    align-items: center; gap: 6px;
-    padding: 8px var(--gutter);
+    align-items: center; gap: 2px;
+    padding: 5px var(--gutter);
     overflow-x: auto; overflow-y: hidden;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
@@ -1460,27 +1483,15 @@ body.popout-mode #main-toolbar { display: none !important; }
   .ctx-item.ctx-child { height: var(--btn-h-sm); min-height: var(--btn-h-sm); padding-left: 14px; }
   .ctx-row > button:not(.ctx-item) { display: none; }
 
-  /* Page header: title row, then one action row that never clips More */
-  .main-toolbar { padding: 12px var(--gutter-main) 0; min-height: 0; align-items: center; }
+  /* Page header: the title, and at its side what can be done, as one menu.
+     Only the one action that matters most (Start) keeps a button. */
+  .main-toolbar { flex: 0 0 auto; flex-wrap: nowrap; padding: 14px var(--gutter-main) 2px; min-height: 0; align-items: center; }
   .main-heading { flex: 1 1 auto; min-width: 0; }
-  .heading-title { font-size: 1.6rem; }
-  #main-toolbar-actions {
-    width: 100%; margin-left: 0;
-    justify-content: flex-start; flex-wrap: wrap;
-  }
-  #main-toolbar-actions > button, #main-toolbar-actions > details,
-  #main-toolbar-actions .action-menu {
-    flex: 1 1 0; min-width: 0;
-  }
-  #main-toolbar-actions > button { height: 44px; min-height: 44px; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; }
-  #main-toolbar-actions > details { display: inline-flex; }
-  #main-toolbar-actions > details > summary,
-  #main-toolbar-actions .action-menu > summary {
-    width: 100%; height: 44px; min-height: 44px; padding: 0 8px;
-    display: inline-flex; align-items: center; justify-content: center;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .action-menu-pop, #main-toolbar-actions .action-menu-pop { right: 0; left: auto; max-width: calc(100vw - 24px); }
+  .heading-title { font-size: 1.5rem; }
+  #main-toolbar-actions { flex: 0 0 auto; width: auto; margin-left: 0; flex-wrap: nowrap; gap: 8px; }
+  #main-toolbar-actions > button, #main-toolbar-actions > details > summary { height: 44px; min-height: 44px; padding: 0 14px; }
+  #main-toolbar-actions:has(> .compact-actions) > :not(.compact-actions, .btn-primary, .status-tag) { display: none; }
+  .action-menu-pop, #main-toolbar-actions .action-menu-pop { right: 0; left: auto; min-width: 210px; max-width: calc(100vw - 24px); }
   .main-scroll { padding: 12px var(--gutter-main) 18px; gap: 14px; }
 
   /* Panels: stacked head, wrapping action rows, proportional metrics */
@@ -1668,27 +1679,167 @@ body.popout-mode #main-toolbar { display: none !important; }
   .icon-btn { width: 44px; min-width: 44px; height: 44px; }
 }
 
-/* ---- Tablet (481-900): action row sizes to its labels ----
-   The phone rule above stretches every action to an equal share of the row:
-   right at 390 (116px each), but it turns "More" into a 229px slab at 768.
-   In between, the row keeps the phone's wrap/height and takes its width from
-   the labels instead of from the viewport. */
-@media (min-width: 481px) and (max-width: 900px) {
-  #main-toolbar-actions > button, #main-toolbar-actions > details,
-  #main-toolbar-actions .action-menu { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+/* ---- Phone and tablet: calmer pages ---- */
+@media (max-width: 1100px) {
+  /* The logo without its box, as in the dark theme. */
+  .brand-mark { background: none; border-color: transparent; }
+
+  /* The heading of the page says it already. */
+  .panel-head.repeats-heading { display: none; }
+
+  /* A head is a row that wraps: title, status at its end, actions below. */
+  .panel-head { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .panel-head h2 { flex: 1 1 auto; font-size: 1.05rem; }
+  .panel-head:has(> .action-row) h2 { flex-basis: 60%; }
+  .panel-head .status-tag { align-self: center; }
+  .panel-head .action-row, .panel-head .action-row:has(> input), .panel-head .action-row:has(> select) {
+    flex: 1 1 100%; width: 100%; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px;
+  }
+  .panel-head .action-row > button, .panel-head .action-row:has(> input) > button { flex: 0 0 auto; width: auto !important; padding: 0 14px; min-height: 40px; }
+  .panel-head .action-row > details { flex: 0 0 auto; }
+  .panel-head .action-row > details > summary { width: auto; min-height: 40px; height: 40px; }
+  .panel-head .action-row:has(> input) > input, .panel-head .action-row > select { order: 9; flex: 1 1 180px; width: auto !important; }
+  .panel-head .action-row > details { order: 10; }
+  .panel-head .action-row:has(> :only-child) { flex: 0 0 auto; width: auto; }
+
+  /* Many buttons: one row to swipe, not a wall. The last one is cut on
+     purpose, so that one sees there is more. */
+  .panel-head .action-row:has(> button:nth-of-type(4)):not(:has(> details, > input)), .sub-tabs {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+    margin-inline: -14px; padding-inline: 14px; width: calc(100% + 28px); max-width: none;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 34px), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 34px), transparent);
+  }
+  .panel-head .action-row:has(> button:nth-of-type(4)):not(:has(> details, > input))::after, .sub-tabs::after { content: ""; flex: 0 0 24px; }
+  .panel-head .action-row::-webkit-scrollbar, .sub-tabs::-webkit-scrollbar { display: none; }
+  .panel-head .action-row > button { white-space: nowrap; }
+  .panel-head .action-row:has(> button:nth-of-type(4)):not(:has(> details, > input)) { flex: 0 0 calc(100% + 28px); }
+  .sub-tabs { flex: 0 0 auto; margin-bottom: 0; }
+  .sub-tab { flex: 0 0 auto; }
+
+  /* Tools for long tables only take room above a handful of rows. */
+  .panel:not(:has(tbody > tr:nth-child(7))) :is(input[data-table-filter], .col-picker-menu) { display: none; }
+  .col-picker-menu summary { height: 40px; min-height: 40px; }
+  .panel .action-row > button { flex: 0 0 auto; }
+  .panel .action-row > a[class*="btn"] { min-height: 40px; }
+  .panel-head .action-row > .kf-select { flex: 1 1 200px; margin: 0 !important; }
+
+  /* Charts fill their card, and a list of values is never faded at its end. */
+  .perf-svg { height: auto; }
+  .table-wrap:has(> .kv-table) { -webkit-mask-image: none; mask-image: none; }
+
+  /* Fields beside each other where two fit. */
+  .panel .field-row, .drawer-form.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end !important; gap: 12px; }
+  .panel .field-row > button, .panel .field-row > .check-row, .panel .field-row > p, .panel .field-row > .action-row, .panel .field-row > [style*="flex:1"], .panel .field-row > [style*="flex: 1"] { grid-column: 1 / -1; }
+  .panel .field-row > button { justify-self: start; width: auto; min-width: 150px; }
+
+  .kv-table { border-spacing: 0; }
+  .kv-table td { padding: 11px 6px; }
+}
+
+/* ---- Tablet (641-1100) ---- */
+@media (min-width: 641px) and (max-width: 1100px) {
+  :root { --gutter: 20px; --gutter-main: 20px; }
+  .heading-title { font-size: 1.7rem; }
+  .main-scroll { gap: 18px; padding-bottom: 24px; }
+  .panel { padding: 18px; }
+  .gauge-grid, .gauge-grid:has(> :nth-child(4):last-child) { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .metric-grid { gap: 12px; }
+  .spec-grid:has(> :nth-child(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; }
+  .spec-grid .kv-table td:first-child { width: 40%; }
+  .panel-head .action-row { flex: 0 1 auto; width: auto; margin-left: auto; }
+  .panel-head:has(> .action-row) h2 { flex: 1 1 240px; }
+  .panel-head .action-row:has(> input), .panel-head .action-row:has(> select) { flex: 0 1 auto; width: auto; }
+  .panel-head .action-row:has(> input) > input { flex: 0 1 200px; }
+  .panel .field-row, .drawer-form.field-row { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .table-wrap th, .table-wrap td { padding: 10px 8px; }
+  .table-wrap td:first-child code { overflow-wrap: normal; white-space: nowrap; }
+  .table-wrap td .action-row { flex-wrap: nowrap; gap: 6px; }
+  .table-wrap td .action-row > button { height: 40px; min-height: 40px; padding: 0 10px; white-space: nowrap; }
+  .wiz-panel .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end !important; gap: 12px 16px; }
+  dialog.modal { width: min(680px, calc(100vw - 48px)); max-width: min(680px, calc(100vw - 48px)); }
+  .modal-card { padding: 20px; }
+  .modal-footer > button { flex: 0 0 auto; min-width: 130px; }
+  .modal-footer:has(> :nth-child(2)) { justify-content: space-between; }
+  .dock-body table { font-size: 0.86rem; }
+  .dock-body th:nth-child(6), .dock-body td:nth-child(6) { display: table-cell; }
+  .dock-body th:nth-child(n), .dock-body td:nth-child(n) { width: auto; max-width: none; }
+  .dock-body { max-height: 262px; overflow-y: auto; }
+  .toast-slot { left: auto; right: 20px; max-width: 420px; }
+}
+
+/* ---- Tablet on its side: the sections stay in view at the left, the
+   servers in the drawer, and only the page itself scrolls ---- */
+@media (min-width: 960px) and (max-width: 1100px) and (min-height: 560px) {
+  body { overflow: hidden; }
+  .pve-shell, .pve-shell.dock-collapsed { height: 100dvh; grid-template-rows: var(--bar-h) minmax(0, 1fr) auto; }
+  .pve-body { grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; overflow: hidden; }
+  .pve-context-pane { position: relative; border-bottom: none; border-right: 1px solid var(--border); }
+  .pve-context-pane::before, .pve-context-pane::after { display: none; }
+  .context-nav {
+    flex: 1 1 auto; height: auto; flex-direction: column; align-items: stretch;
+    gap: 2px; padding: 12px 10px; overflow-x: hidden; overflow-y: auto;
+  }
+  .ctx-row, .ctx-row .ctx-item, .ctx-item { width: 100%; flex: 0 0 auto; height: 42px; min-height: 42px; max-height: 42px; padding: 0 12px; }
+  .ctx-row { padding: 0; }
+  .ctx-item.ctx-child { padding-left: 34px; }
+  .ctx-row > button:not(.ctx-item) { display: inline-flex; position: absolute; right: 0; }
+  .main-scroll { overflow-y: auto; }
+  .main-scroll > * { flex: 0 0 auto; }
+  .gauge-grid, .gauge-grid:has(> :nth-child(4):last-child) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .pve-tasks-dock { height: 118px; }
+  .dock-collapsed .pve-tasks-dock { height: var(--dock-head-h); }
+}
+
+/* ---- Phone (<=640) ---- */
+@media (max-width: 640px) {
+  .col-picker-menu { display: none; }
+  .panel-head .action-row:has(> input) > input { flex-basis: 100%; }
+  /* The heading says that this is the console; the terminal needs the room. */
+  .console-head h2 { display: none; }
+  .console-head .action-row > button { flex: 1 1 auto; }
+
+  /* The last tasks, not all of them, below every page. The node is known. */
+  .dock-body { max-height: 236px; overflow-y: auto; }
+  .dock-body th:nth-child(2), .dock-body td:nth-child(2) { display: none; }
+  .dock-body th:nth-child(3), .dock-body td:nth-child(3) { width: 34%; }
+  .dock-body th:nth-child(4), .dock-body td:nth-child(4) { width: 26%; }
+  .dock-body th:nth-child(5), .dock-body td:nth-child(5) { width: 16%; }
+  .create-btn, .profile-btn { width: 44px; min-width: 44px; flex: 0 0 44px; padding: 0; justify-content: center; }
+  .create-btn .chev, .profile-btn .chev, .create-btn [data-i18n="create"] { display: none; }
+  .kv-table td { font-size: 0.9rem; }
+  .kv-table td:first-child { width: 36%; }
+
+  /* A table row is a card: its name on top, then the values in two columns,
+     each under the name of its column, then the buttons. */
+  .table-wrap:has(> .as-cards) { overflow: visible; -webkit-mask-image: none; mask-image: none; }
+  .table-wrap > table.as-cards:not(.net-table) { min-width: 0; display: block; }
+  .as-cards:not(.net-table) > thead { display: none; }
+  .as-cards:not(.net-table) > tbody { display: block; }
+  .as-cards:not(.net-table) > tbody > tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px;
+    padding: 14px 0; border-bottom: 1px solid var(--border);
+  }
+  .as-cards:not(.net-table) > tbody > tr:last-child { border-bottom: 0; padding-bottom: 2px; }
+  .as-cards:not(.net-table) > tbody > tr:first-child { padding-top: 4px; }
+  .as-cards:not(.net-table) > tbody > tr[hidden] { display: none; }
+  .table-wrap > .as-cards:not(.net-table) > tbody > tr > td { display: block; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+  .as-cards:not(.net-table) > tbody > tr > td[data-col]::before {
+    content: attr(data-col); display: block; margin-bottom: 2px;
+    font: 700 0.7rem/1.4 var(--font-display); color: var(--text-muted);
+  }
+  .as-cards:not(.net-table) > tbody > tr > td:first-child:not(:has(input, button), [colspan]) { grid-column: 1 / -1; font-size: 1rem; font-weight: 700; }
+  .as-cards:not(.net-table) > tbody > tr > td:first-child:not(:has(input, button), [colspan])::before { display: none; }
+  .as-cards:not(.net-table) > tbody > tr > td[colspan], .as-cards:not(.net-table) > tbody > tr > td:last-child:has(button) { grid-column: 1 / -1; }
+  .as-cards:not(.net-table) > tbody > tr > td:last-child:has(button)::before { display: none; }
+  .as-cards:not(.net-table) > tbody > tr > td.no-value { display: none; }
 }
 
 /* ---- Small phones (<=480): 360/390 budget ---- */
 @media (max-width: 480px) {
-  .create-btn [data-i18n="create"] { display: none; }
-  .create-btn { width: 54px; flex: 0 0 54px; padding: 0 10px; justify-content: center; }
-  .create-btn .chev { width: 12px; height: 12px; }
-  .profile-btn { width: 60px; flex: 0 0 60px; padding: 4px 8px 4px 4px; justify-content: center; }
-  .profile-btn .chev { width: 12px; height: 12px; }
   .login-row { grid-template-columns: 1fr; gap: 4px; }
   .login-header { flex-wrap: wrap; gap: 6px; }
   .gauge-card, .metric-block { padding: 12px; min-height: 98px; }
-  .main-toolbar .action-row { width: 100%; }
   .modal-header { flex-wrap: wrap; }
 }
 

@@ -1,4 +1,4 @@
-import { $, api, applyUiLang, b64uToBytes, bumpAuthEpoch, bytesToB64u, enhanceDataTables, esc, flash, formatBytes, getAuthEpoch, getNotesKey, hydrateGuestRrd, loadUiPrefs, openQuickFormModal, pct, renderHelpContent, saveUiPref, setAuthErrCallback, setRenderMainCallback, state, storageQS, syncCtNetModeFields, syncVmNetModeFields, uiAlert, uiConfirm, uiConfirmId, uiPrompt, setMainHeading } from "./ui/core.js?v=20261226b";
+import { $, api, applyUiLang, compactActions, b64uToBytes, bumpAuthEpoch, bytesToB64u, enhanceDataTables, esc, flash, formatBytes, getAuthEpoch, getNotesKey, hydrateGuestRrd, loadUiPrefs, openQuickFormModal, pct, renderHelpContent, saveUiPref, setAuthErrCallback, setRenderMainCallback, state, storageQS, syncCtNetModeFields, syncVmNetModeFields, uiAlert, uiConfirm, uiConfirmId, uiPrompt, setMainHeading } from "./ui/core.js?v=20261226b";
 import { appendShell, clearActiveRfb, closeActiveConsoles, connectInlineVnc, connectShell, getActiveRfb, getInlineRfb, getShellWs, hasActiveConsole, openVncConsole, renderShellPane, sendRfbCombo, setConsoleRenderMain } from "./ui/console.js?v=20261226b";
 import { initSplitters, renderContextNav, renderSearchPopover, renderTasksDock, renderTree } from "./ui/tree.js?v=20261226b";
 import { renderDatacenterView } from "./ui/views_dc.js?v=20261226b";
@@ -724,7 +724,7 @@ function renderMain() {
   const nextHtml = `${err}${loadNotices()}${html}`;
   setMainHeading(heading);
   if (toolbarDraft.innerHTML !== state._lastToolbarHtml) {
-    toolbar.innerHTML = toolbarDraft.innerHTML;
+    toolbar.innerHTML = toolbarDraft.innerHTML + compactActions(toolbarDraft);
     state._lastToolbarHtml = toolbarDraft.innerHTML;
   }
   if (sameView && nextHtml === state._lastMainHtml) {

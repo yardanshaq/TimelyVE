@@ -405,9 +405,24 @@ function showActiveTab() {
   const key = `${state.scopeType}:${state.scopeId}:${state.tab}`;
   const nav = $("#context-nav");
   const active = nav?.querySelector(".ctx-item.active, .ctx-row.active");
-  if (shownTab === key || !active) return;
-  shownTab = key;
-  if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft = active.offsetLeft - nav.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2;
+  if (active && shownTab !== key) {
+    shownTab = key;
+    if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft = active.offsetLeft - nav.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2;
+  }
+  if (nav && !nav.dataset.edges) {
+    nav.dataset.edges = "1";
+    nav.addEventListener("scroll", markEdges, { passive: true });
+    window.addEventListener("resize", markEdges);
+  }
+  markEdges();
+}
+
+/* Arrows at the ends of the row while there is more to swipe to. */
+function markEdges() {
+  const nav = $("#context-nav");
+  const rest = nav.scrollWidth - nav.clientWidth - nav.scrollLeft;
+  nav.parentElement.classList.toggle("more-before", nav.scrollLeft > 6);
+  nav.parentElement.classList.toggle("more-after", rest > 6);
 }
 
 export function renderContextNav() {

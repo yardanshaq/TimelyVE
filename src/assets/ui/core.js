@@ -260,8 +260,44 @@ export function applyHiddenCols(table, key) {
   });
 }
 
+/* On phones a table row is a card, and each value needs the name of its column. */
+function nameCells(root) {
+  root.querySelectorAll(".table-wrap > table:not(.kv-table)").forEach((table) => {
+    const names = [...table.querySelectorAll(":scope > thead > tr:first-child > th")].map((th) => (th.textContent || "").replace(/[▲▼]/g, "").trim());
+    if (!names.length) return;
+    table.classList.add("as-cards");
+    table.querySelectorAll(":scope > tbody > tr").forEach((tr) => {
+      let col = 0;
+      for (const td of tr.cells) {
+        if (td.colSpan === 1 && names[col] && !td.dataset.col) td.dataset.col = names[col];
+        if (td.colSpan === 1 && col > 0) td.classList.toggle("no-value", !td.querySelector("button, input, select, svg") && /^\s*-?\s*$/.test(td.textContent));
+        col += td.colSpan;
+      }
+    });
+  });
+}
+
+/* The actions of a page as one menu for small screens. The buttons are told
+   apart by their data attributes, so a copy does the same as the original. */
+export function compactActions(toolbar) {
+  const all = [...toolbar.querySelectorAll(":scope > button, .action-menu-pop > .ctx-menu-item")];
+  if (all.length < 2) return "";
+  const item = (el) => {
+    const copy = el.cloneNode(true);
+    const danger = /danger/.test(copy.className);
+    copy.className = `ctx-menu-item${danger ? " danger" : ""}${copy.classList.contains("muted") ? " muted" : ""}`;
+    return copy.outerHTML;
+  };
+  const risky = all.filter((el) => /danger/.test(el.className));
+  const usual = all.filter((el) => !risky.includes(el) && !el.classList.contains("btn-primary"));
+  const parts = [usual, risky].map((list) => list.map(item).join("")).filter(Boolean);
+  return `<details class="btn-menu action-menu compact-actions"><summary class="btn-secondary btn-sm">Actions<svg class="chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+    <div class="btn-menu-pop action-menu-pop">${parts.join('<div class="ctx-menu-sep"></div>')}</div></details>`;
+}
+
 export function enhanceDataTables(root) {
   if (!root) return;
+  nameCells(root);
   const skipLabels = new Set(["", "action", "actions", "on", "order", "configure", "aksi"]);
   const tables = root.querySelectorAll(".table-wrap > table:not(.kv-table):not([data-no-enhance])");
   tables.forEach((table, tIdx) => {

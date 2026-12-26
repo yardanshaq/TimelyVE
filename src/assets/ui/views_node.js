@@ -51,7 +51,7 @@ export function renderNodeView(t, host, toolbar) {
       const loads = (t?.load_avg || [0, 0, 0]).map((n) => Number(n || 0).toFixed(2)).join(", ");
       html = `
         <section class="panel">
-          <div class="panel-head"><h2>Node ${esc(host)} <span class="badge node-badge">NODE</span></h2><span class="status-tag status-running">${t?.kvm_available ? "KVM Enabled" : "QEMU Mode"}</span></div>
+          <div class="panel-head repeats-heading"><h2>Node ${esc(host)} <span class="badge node-badge">NODE</span></h2><span class="status-tag status-running">${t?.kvm_available ? "KVM Enabled" : "QEMU Mode"}</span></div>
           <div class="gauge-grid" style="margin-bottom:12px;">
             ${renderRingGauge("CPU Usage", t?.cpu_usage_pct || 0, `${t?.cpu_cores || 0} Cores · IOwait ${(t?.cpu_iowait_pct || 0).toFixed(1)}%`, "var(--accent)")}
             ${renderRingGauge("RAM Usage", memPct, `${formatBytes(t?.mem_used_bytes)} / ${formatBytes(t?.mem_total_bytes)}`, "var(--indigo)")}
