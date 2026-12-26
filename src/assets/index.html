@@ -5,6 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>TimelyVE — Your Personal Cloud Hypervisor Panel</title>
     <script>document.documentElement.setAttribute("data-theme",localStorage.getItem("timely-native-theme")||"dark");</script>
+    <script>
+      // The hands of the mascot show the time.
+      (() => {
+        const turn = () => {
+          const now = new Date(), m = now.getMinutes();
+          document.documentElement.style.setProperty("--clock-hour", `${(now.getHours() % 12) * 30 + m / 2}deg`);
+          document.documentElement.style.setProperty("--clock-minute", `${m * 6}deg`);
+        };
+        turn();
+        setInterval(turn, 5000);
+        document.addEventListener("visibilitychange", turn);
+      })();
+    </script>
     <meta name="description" content="TimelyVE is your personal cloud hypervisor panel for managing virtual machines and containers, right on time." />
     <meta property="og:site_name" content="TimelyVE" />
     <meta property="og:url" content="https://www.victortimely.cv/" />
@@ -28,7 +41,7 @@
   </head>
   <body>
     <div id="boot-screen" class="boot-screen" role="status" aria-label="Loading TimelyVE">
-      <img src="/assets/mascot.png?v=20261226b" alt="" width="96" height="96" class="brand-mark login-mascot" />
+      <svg class="brand-mark login-mascot" viewBox="0 0 403 403" aria-hidden="true"><image href="/assets/mascot-face.png?v=1" width="403" height="403"/><path class="hand hand-hour" d="M207.5 126V80"/><path class="hand hand-minute" d="M207.5 126V50"/><circle class="hand-pin" cx="207.5" cy="126" r="10.5"/></svg>
       <span class="brand-name"><strong>Timely</strong><span>VE</span></span>
     </div>
 
@@ -36,7 +49,7 @@
       <form id="login-form" class="login-card" role="dialog" aria-modal="true" aria-labelledby="login-title">
         <div class="login-header">
           <div class="brand">
-            <img src="/assets/mascot.png?v=20261226b" alt="TimelyVE mascot" width="96" height="96" class="brand-mark login-mascot" />
+            <svg class="brand-mark login-mascot" viewBox="0 0 403 403" role="img" aria-label="TimelyVE mascot"><image href="/assets/mascot-face.png?v=1" width="403" height="403"/><path class="hand hand-hour" d="M207.5 126V80"/><path class="hand hand-minute" d="M207.5 126V50"/><circle class="hand-pin" cx="207.5" cy="126" r="10.5"/></svg>
             <span class="brand-name"><strong>Timely</strong><span>VE</span></span>
           </div>
           <h1 class="login-title">TimelyVE Login</h1>
@@ -117,7 +130,7 @@
         <div class="pve-topbar-left">
           <button type="button" class="icon-btn mobile-only" id="open-tree-btn" aria-label="Toggle resource tree"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg></button>
           <div class="brand">
-            <img src="/assets/logo.png?v=20261226b" alt="TimelyVE" width="40" height="40" class="brand-mark brand-logo" />
+            <svg class="brand-mark brand-logo" viewBox="0 0 403 403" role="img" aria-label="TimelyVE"><image href="/assets/mascot-face.png?v=1" width="403" height="403"/><path class="hand hand-hour" d="M207.5 126V80"/><path class="hand hand-minute" d="M207.5 126V50"/><circle class="hand-pin" cx="207.5" cy="126" r="10.5"/></svg>
             <span class="brand-name"><strong>Timely</strong><span>VE</span></span>
             <span class="version-tag">v1.1.0</span>
           </div>

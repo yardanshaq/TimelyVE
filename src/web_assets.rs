@@ -26,6 +26,7 @@ pub fn lookup(path: &str) -> Option<(&'static str, &'static [u8], bool)> {
         "/assets/nunito.woff2" => Some(("font/woff2", include_bytes!("assets/nunito.woff2"), true)),
         "/assets/nerd-symbols.woff2" => Some(("font/woff2", include_bytes!("assets/nerd-symbols.woff2"), true)),
         "/assets/logo.png" => Some(("image/png", include_bytes!("assets/logo.png"), true)),
+        "/assets/mascot-face.png" => Some(("image/png", include_bytes!("assets/mascot-face.png"), true)),
         "/assets/mascot.png" => Some(("image/png", include_bytes!("assets/mascot.png"), true)),
         "/assets/favicon.ico" | "/favicon.ico" => Some(("image/x-icon", include_bytes!("assets/favicon.ico"), true)),
         "/apple-touch-icon.png" => Some(("image/png", include_bytes!("assets/apple-touch-icon.png"), true)),
