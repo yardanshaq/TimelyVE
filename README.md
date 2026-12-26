@@ -47,11 +47,11 @@ the host sits behind a shared public IPv4 address.
 ## Screenshots
 
 <p align="center">
-  <img src="assets/summary-dark.png" alt="TimelyVE datacenter summary, dark mode" width="860">
+  <img src="assets/summary-light.png" alt="TimelyVE datacenter summary with sample servers, light mode" width="860">
 </p>
 
 <p align="center">
-  <img src="assets/login-dark.png" alt="TimelyVE login, dark mode" width="860">
+  <img src="assets/login-light.png" alt="TimelyVE login, light mode" width="860">
 </p>
 
 ## Features
