@@ -1042,11 +1042,14 @@ pre.scroll-box { max-height: 420px; padding: 10px; font-size: 0.78rem; white-spa
   filter: drop-shadow(var(--edge) 0 0 #fff) drop-shadow(calc(-1 * var(--edge)) 0 0 #fff)
     drop-shadow(0 var(--edge) 0 #fff) drop-shadow(0 calc(-1 * var(--edge)) 0 #fff);
 }
-/* Hour short and thick, minute long and thin. Red, so that eyes and mouth
-   stay visible when a hand passes them. */
-.hand { fill: none; stroke-linecap: round; transform-origin: 207.5px 126px; }
-.hand-hour { stroke: #c2331f; stroke-width: 17; transform: rotate(var(--clock-hour, 305deg)); }
-.hand-minute { stroke: #f2603f; stroke-width: 10; transform: rotate(var(--clock-minute, 60deg)); }
+/* Hour short and thick, minute long and thin, black like the drawing. The
+   white edge keeps a hand readable where it passes an eye or the mouth. */
+.hand { fill: none; stroke: #070707; stroke-linecap: round; transform-origin: 207.5px 126px; }
+.hand-edge { stroke: #fbfbfb; }
+.hand-hour { stroke-width: 17; transform: rotate(var(--clock-hour, 305deg)); }
+.hand-hour .hand-edge { stroke-width: 24; }
+.hand-minute { stroke-width: 12; transform: rotate(var(--clock-minute, 60deg)); }
+.hand-minute .hand-edge { stroke-width: 19; }
 .hand-pin { fill: #fff; stroke: #070707; stroke-width: 7; }
 .login-mascot { --mark-size: 96px; margin: 0 auto; }
 .brand-logo { --mark-size: var(--btn-h); }
