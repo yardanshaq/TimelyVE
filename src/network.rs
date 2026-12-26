@@ -120,6 +120,7 @@ fn default_route_interfaces(table: &str) -> Vec<String> {
 pub fn keep_nat_forwarding() {
     let guest_bridges: Vec<String> = [nat_bridge(), "vmbr1".to_string()]
         .into_iter()
+        .chain(crate::cloud_net::bridges())
         .filter(|b| Path::new("/sys/class/net").join(b).exists())
         .collect();
     let on = |path: &str| fs::read_to_string(path).is_ok_and(|v| v.trim() == "1");
@@ -163,6 +164,7 @@ fn nat_service(bridge: String) -> Service {
         range: "10.10.200.50,10.10.200.250,255.255.255.0".into(),
         pid_file: NAT_PID_FILE.into(),
         lease_file: "/run/timely-nat-dnsmasq.leases".into(),
+        only: None,
     }
 }
 
@@ -173,6 +175,7 @@ fn vmbr1_service() -> Service {
         range: "10.10.10.100,10.10.10.200,255.255.255.0".into(),
         pid_file: GUEST_PID_FILE.into(),
         lease_file: "/run/timely-guest-dnsmasq.leases".into(),
+        only: None,
     }
 }
 
@@ -268,6 +271,7 @@ pub fn guest_bridges() -> Vec<String> {
         out.push("vmbr1".into());
     }
     out.extend(crate::sdn::list_vnets().into_iter().filter(|v| !v.dhcp_range.is_empty()).map(|v| v.name));
+    out.extend(crate::cloud_net::bridges());
     out
 }
 

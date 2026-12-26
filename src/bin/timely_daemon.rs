@@ -584,6 +584,7 @@ async fn main() {
         loop {
             timely_core::network::keep_nat_forwarding();
             for _ in 0..5 {
+                timely_core::cloud_net::keep();
                 timely_core::guest_ports::keep_attached();
                 std::thread::sleep(std::time::Duration::from_secs(2));
             }
@@ -594,6 +595,8 @@ async fn main() {
         std::thread::sleep(std::time::Duration::from_secs(10));
         timely_core::guest_dhcp::update_all();
     });
+
+    tokio::spawn(cloud_nightly_backups(state.tasks.clone()));
 
     let app = Router::new()
         .route("/", get(|| async { serve_web_asset("/") }))
@@ -749,7 +752,19 @@ async fn main() {
         .route("/api/v1/cloud/customers", get(api_list_customers).post(api_add_customer))
         .route("/api/v1/cloud/customers/{id}", get(api_get_customer).put(api_update_customer).delete(api_remove_customer))
         .route("/api/v1/cloud/customers/{id}/servers", post(api_create_server))
-        .route("/api/v1/cloud/customers/{id}/servers/{server}", get(api_get_server).delete(api_remove_server))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}", get(api_get_server).put(api_resize_server).delete(api_remove_server))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}/ports", post(api_open_port))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}/ports/{port}", delete(api_close_port))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}/password", post(api_server_password))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}/ssh-keys", put(api_server_keys))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}/reinstall", post(api_reinstall_server))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}/backups", get(api_server_backups).post(api_back_up_server))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}/backups/nightly", put(api_nightly_backups))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}/backups/{backup}", delete(api_delete_server_backup))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}/backups/{backup}/restore", post(api_restore_server))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}/console", post(api_console_ticket))
+        .route("/api/v1/cloud/customers/{id}/servers/{server}/setup", post(api_set_up_server))
+        .route("/api/v1/cloud/console", get(ws_cloud_console))
         .route("/api/v1/cloud/customers/{id}/servers/{server}/{action}", post(api_server_action))
         .route("/api/v1/cloud/jobs/{id}", get(api_get_cloud_job))
         .route("/api/v1/cloud/guests", post(api_give_guest))
@@ -3227,18 +3242,23 @@ struct CreateJob {
     done: bool,
     error: Option<String>,
     result_id: Option<u32>,
+    #[serde(skip)]
+    seq: u64,
+    /// Of a script. Never in the answers for the panel, nor in the tasks.
+    #[serde(skip)]
+    log: Option<Arc<std::sync::Mutex<timely_core::cloud_server::SetupLog>>>,
 }
 static CREATE_JOBS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, CreateJob>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 static CREATE_JOB_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn create_job_new() -> String {
-    let id = format!("cj{}", CREATE_JOB_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let seq = CREATE_JOB_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Also different from those before a restart, which may still be asked for.
+    let id = format!("cj{seq}-{}", timely_core::auth::random_hex(6));
     let mut map = CREATE_JOBS.lock().unwrap();
-    if map.len() > 64 {
-        map.retain(|_, j| !j.done);
-    }
-    map.insert(id.clone(), CreateJob { stage: "creating".into(), done: false, error: None, result_id: None });
+    map.retain(|_, j| !j.done || j.seq + 200 > seq);
+    map.insert(id.clone(), CreateJob { stage: "creating".into(), done: false, error: None, result_id: None, seq, log: None });
     id
 }
 fn create_job_stage(id: &str, stage: &str) {
@@ -3389,22 +3409,31 @@ type Refusal = (StatusCode, Json<serde_json::Value>);
 
 /// The web panel with its key, or an administrator of this panel. The key is
 /// no login: every other request refuses it.
-async fn require_cloud(state: &AppState, headers: &HeaderMap) -> Result<(), Refusal> {
+/// Says which: `true` for the key.
+async fn require_cloud(state: &AppState, headers: &HeaderMap) -> Result<bool, Refusal> {
     let auth = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
     let Some(key) = auth.trim().strip_prefix("TimelyCloud=") else {
-        return require_admin(state, headers).await.map(|_| ());
+        return require_admin(state, headers).await.map(|_| false);
     };
     if !cloud::is_key(key) {
         return Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "This key does not work, or Timely Cloud is switched off" }))));
     }
     timely_core::tasks::set_acting_user("timely-cloud");
-    Ok(())
+    Ok(true)
+}
+
+const STILL_MADE: &str = "The server is still being made";
+const SUSPENDED: &str = "This customer is suspended";
+
+fn conflict(why: String) -> axum::response::Response {
+    (StatusCode::CONFLICT, Json(json!({ "error": why }))).into_response()
 }
 
 fn cloud_answer<T: serde::Serialize>(res: Result<T, String>) -> axum::response::Response {
     match res {
         Ok(data) => Json(json!({ "ok": true, "data": data })).into_response(),
         Err(e) if e.ends_with("not found") => (StatusCode::NOT_FOUND, Json(json!({ "error": e }))).into_response(),
+        Err(e) if e == STILL_MADE => conflict(e),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
     }
 }
@@ -3416,6 +3445,7 @@ async fn aside<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Sen
 
 fn guest_sizes() -> Vec<cloud::Size> {
     let cts = list_containers().unwrap_or_default().into_iter().map(|c| cloud::Size {
+        net: timely_core::cloud_net::number(&c.bridge),
         guest: GuestRef::Ct(c.name.clone(), Some(c.ctid)),
         name: c.name,
         cores: c.cores,
@@ -3423,6 +3453,7 @@ fn guest_sizes() -> Vec<cloud::Size> {
         disk_gb: c.disk_gb,
     });
     let vms = list_vms().unwrap_or_default().into_iter().map(|v| cloud::Size {
+        net: None,
         guest: GuestRef::Vm(v.config.id),
         cores: v.config.cores.saturating_mul(v.config.sockets.max(1)),
         memory_mb: v.config.memory_mb,
@@ -3434,18 +3465,31 @@ fn guest_sizes() -> Vec<cloud::Size> {
 
 /// Customers with what their servers do now.
 fn customers_now(only: Option<&str>) -> Vec<serde_json::Value> {
-    let customers: Vec<_> = cloud::load().customers.into_iter().filter(|c| only.is_none_or(|id| c.id == id)).collect();
+    let all = cloud::load();
+    let host = public_host(&all);
+    let customers: Vec<_> = all.customers.into_iter().filter(|c| only.is_none_or(|id| c.id == id)).collect();
     if customers.iter().all(|c| c.servers.is_empty()) {
-        return customers.iter().map(|c| customer_view(c, &[], &[])).collect();
+        return customers.iter().map(|c| customer_view(c, &[], &[], &[], &host)).collect();
     }
+    let rules = timely_core::nat::cloud_rules();
     let (cts, vms) = (list_containers().unwrap_or_default(), list_vms().unwrap_or_default());
-    customers.iter().map(|c| customer_view(c, &cts, &vms)).collect()
+    customers.iter().map(|c| customer_view(c, &cts, &vms, &rules, &host)).collect()
 }
 
-fn customer_view(c: &cloud::Customer, cts: &[timely_core::lxc::ContainerView], vms: &[timely_core::kvm::VmView]) -> serde_json::Value {
+/// Under which name or address people reach their servers: what the
+/// administrator wrote, or the address this host seems to have.
+fn public_host(all: &cloud::Cloud) -> String {
+    if all.public_host.is_empty() { timely_core::telemetry::reachable_address() } else { all.public_host.clone() }
+}
+
+fn port_view(r: &timely_core::nat::NatRule) -> serde_json::Value {
+    json!({ "id": r.id, "port": r.guest_port, "public_port": r.public_port, "protocol": r.proto, "label": r.label })
+}
+
+fn customer_view(c: &cloud::Customer, cts: &[timely_core::lxc::ContainerView], vms: &[timely_core::kvm::VmView], rules: &[timely_core::nat::NatRule], host: &str) -> serde_json::Value {
     let mut now = c.clone();
     let servers: Vec<_> = now.servers.iter_mut().map(|s| {
-        let mut view = json!({ "status": if s.making { "making" } else { "missing" }, "ip": "", "memory_used_bytes": 0, "disk_used_bytes": 0, "uptime_secs": 0 });
+        let mut view = json!({ "status": if s.making { "making" } else { "missing" }, "ip": "", "memory_used_bytes": 0, "disk_used_bytes": 0, "uptime_secs": 0, "cpu_percent": null });
         if s.kind == "vm" {
             if let Some(v) = vms.iter().find(|v| v.config.id.to_string() == s.id) {
                 (s.cores, s.memory_mb, s.disk_gb) = (v.config.cores.saturating_mul(v.config.sockets.max(1)), v.config.memory_mb, v.config.disk_gb);
@@ -3453,7 +3497,22 @@ fn customer_view(c: &cloud::Customer, cts: &[timely_core::lxc::ContainerView], v
             }
         } else if let Some(v) = cts.iter().find(|v| v.name == s.id).filter(|_| !s.making) {
             (s.cores, s.memory_mb, s.disk_gb) = (v.cores, v.memory_max_mb, v.disk_gb);
-            view = json!({ "status": v.state.to_lowercase(), "ip": v.ipv4.split(',').next().map(str::trim).filter(|ip| *ip != "-").unwrap_or(""), "memory_used_bytes": v.memory_used_bytes, "disk_used_bytes": v.disk_used_bytes, "uptime_secs": v.uptime_secs });
+            view = json!({ "status": v.state.to_lowercase(), "ip": v.ipv4.split(',').next().map(str::trim).filter(|ip| *ip != "-").unwrap_or(""), "memory_used_bytes": v.memory_used_bytes, "disk_used_bytes": v.disk_used_bytes, "uptime_secs": v.uptime_secs, "cpu_percent": timely_core::cloud_server::cpu_percent(v) });
+        }
+        let own = |kind: &str| rules.iter().filter(|r| s.kind == "ct" && r.guest_name == s.id && r.cloud == kind).collect::<Vec<_>>();
+        let running = s.guest().filter(|g| !s.making && busy::is_known(g)).and_then(|g| busy::running(&g));
+        for (key, value) in [
+            ("image", json!(s.image)),
+            ("ssh", own("ssh").first().map_or(json!(null), |r| json!({ "host": host, "port": r.public_port }))),
+            ("ports", own("port").into_iter().map(port_view).collect()),
+            ("backups_nightly", json!(s.nightly)),
+            ("busy", json!(s.making || running.is_some())),
+            ("private_network", json!(!s.ip.is_empty())),
+        ] {
+            view[key] = value;
+        }
+        if view["ip"] == "" && !s.making {
+            view["ip"] = json!(s.ip);
         }
         for (key, value) in [("id", json!(s.id)), ("label", json!(s.label)), ("kind", json!(s.kind)), ("cores", json!(s.cores)), ("memory_mb", json!(s.memory_mb)), ("disk_gb", json!(s.disk_gb)), ("removable", json!(s.made_by_cloud))] {
             view[key] = value;
@@ -3467,7 +3526,7 @@ async fn api_get_cloud(State(state): State<AppState>, headers: HeaderMap) -> imp
     if let Err(e) = require_admin(&state, &headers).await { return e.into_response(); }
     let c = cloud::load();
     let customers = aside(|| Ok(customers_now(None))).await.unwrap_or_default();
-    Json(json!({ "data": { "enabled": c.enabled, "has_key": c.has_key(), "storage": c.storage, "images": c.images, "limits": c.limits, "total": c.total, "customers": customers } })).into_response()
+    Json(json!({ "data": { "enabled": c.enabled, "has_key": c.has_key(), "storage": c.storage, "images": c.images, "limits": c.limits, "total": c.total, "customers": customers, "public_host": c.public_host, "ports": c.ports, "found_host": timely_core::telemetry::reachable_address(), "host": cloud::Host::read() } })).into_response()
 }
 
 async fn api_save_cloud(State(state): State<AppState>, headers: HeaderMap, Json(req): Json<cloud::Settings>) -> impl IntoResponse {
@@ -3485,10 +3544,19 @@ async fn api_new_cloud_key(State(state): State<AppState>, headers: HeaderMap) ->
     cloud_answer(res.map(|key| json!({ "header": format!("Authorization: TimelyCloud={key}") })))
 }
 
+/// What the web panel can offer to its customers with this host.
+fn cloud_abilities(c: &cloud::Cloud) -> Vec<&'static str> {
+    let mut all = vec!["resize", "cpu", "ports", "password", "ssh_keys", "console", "private_network", "setup"];
+    if timely_core::cloud_server::can_replace(&c.storage) {
+        all.extend(["reinstall", "backups"]);
+    }
+    all
+}
+
 async fn api_cloud_info(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
     let c = cloud::load();
-    Json(json!({ "data": { "version": env!("CARGO_PKG_VERSION"), "images": c.images, "limits": c.limits } })).into_response()
+    Json(json!({ "data": { "version": env!("CARGO_PKG_VERSION"), "images": c.images, "limits": c.limits, "public_host": public_host(&c), "abilities": cloud_abilities(&c) } })).into_response()
 }
 
 async fn api_list_customers(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
@@ -3531,48 +3599,94 @@ async fn api_remove_customer(State(state): State<AppState>, headers: HeaderMap, 
     cloud_answer(res)
 }
 
+/// Runs `work` as a job that the web panel can ask about, and as a task that the
+/// administrator sees. The server stays locked until it is over.
+fn start_cloud_job(state: &AppState, job: String, task: &'static str, name: String, lock: Option<busy::GuestLock>, work: impl std::future::Future<Output = Result<String, String>> + Send + 'static) {
+    let tasks = state.tasks.clone();
+    tokio::spawn(async move {
+        let tid = tasks.start_as(task, &name, "timely-cloud").await;
+        // A panic must not leave a job that never ends.
+        let res = std::panic::AssertUnwindSafe(work).catch_unwind().await.unwrap_or_else(|_| Err("It ended unexpectedly. The log of the host says why".into()));
+        drop(lock);
+        tasks.finish(&tid, res.is_ok(), res.as_ref().map_or_else(Clone::clone, Clone::clone)).await;
+        create_job_finish(&job, res.err(), None);
+    });
+}
+
+fn accepted(server: &str, job: &str) -> axum::response::Response {
+    (StatusCode::ACCEPTED, Json(json!({ "ok": true, "data": { "server": server, "job": job } }))).into_response()
+}
+
 /// Counts the server, then makes and starts it while the web panel asks how far it is.
 async fn api_create_server(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>, Json(want): Json<cloud::NewServer>) -> impl IntoResponse {
     if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let job = create_job_new();
     let reserved = aside({
-        let want = want.clone();
+        let job = job.clone();
         move || {
-            let (server, storage) = cloud::reserve(&id, &want, &guest_sizes())?;
-            let req = serde_json::from_value::<CreateContainerRequest>(want.container(&server, &storage)).map_err(|e| e.to_string());
-            if req.is_err() {
-                let _ = cloud::take_back(&GuestRef::Ct(server.id.clone(), None));
+            let refused = || CREATE_JOBS.lock().unwrap().remove(&job);
+            let known = |job: &str| CREATE_JOBS.lock().unwrap().contains_key(job);
+            let (server, net, storage) = match cloud::reserve(&id, &want, &guest_sizes(), &job, known).inspect_err(|_| drop(refused()))? {
+                cloud::Reserved::New { server, net, storage } => (server, net, storage),
+                cloud::Reserved::Before(server, before) => {
+                    refused();
+                    return Ok(Err((server, before)));
+                }
+            };
+            let prepared = || -> Result<CreateContainerRequest, String> {
+                let req = serde_json::from_value(want.container(&server, Some(net), &storage)).map_err(|e| e.to_string())?;
+                timely_core::cloud_net::ensure(net)?;
+                timely_core::nat::add_cloud_rule(&server.id, &server.ip, 22, "tcp", "", cloud::load().ports)?;
+                Ok(req)
+            };
+            match prepared() {
+                Ok(req) => Ok(Ok((server, req))),
+                Err(e) => {
+                    timely_core::nat::delete_rules_for_guest(&server.id, &server.ip);
+                    let _ = cloud::give_up(&id, &server.id);
+                    // For the same request sent at the same moment.
+                    create_job_finish(&job, Some(e.clone()), None);
+                    Err(e)
+                }
             }
-            Ok((server.id, req?))
         }
     }).await;
-    let (name, req) = match reserved { Ok(r) => r, Err(e) => return cloud_answer::<()>(Err(e)) };
-    let job = create_job_new();
-    let (jid, server, tasks) = (job.clone(), name.clone(), state.tasks.clone());
-    tokio::spawn(async move {
-        let tid = tasks.start_as("ct-create", &name, "timely-cloud").await;
-        let (stage_of, ct) = (jid.clone(), name.clone());
-        let res = aside(move || {
-            let guest = GuestRef::Ct(ct.clone(), None);
-            let made = create_container_staged(req, &|s| create_job_stage(&stage_of, s));
-            cloud::made(&guest, made.is_ok())?;
-            made?;
-            create_job_stage(&stage_of, "starting");
-            container_action(&ct, "start").map_err(|e| format!("The server is there but did not start: {e}"))
-        }).await;
-        let text = match &res {
-            Ok(()) => created_text("container", &name, &GuestRef::Ct(name.clone(), None)),
-            Err(e) => e.clone(),
-        };
-        tasks.finish(&tid, res.is_ok(), text).await;
-        create_job_finish(&jid, res.err(), None);
+    let (server, req) = match reserved {
+        Ok(Ok(new)) => new,
+        Ok(Err((server, before))) => return accepted(&server, &before),
+        Err(e) => return cloud_answer::<()>(Err(e)),
+    };
+    let (name, stage_of, answer) = (server.id.clone(), job.clone(), accepted(&server.id, &job));
+    start_cloud_job(&state, job.clone(), "ct-create", name.clone(), None, async move {
+        let guest = GuestRef::Ct(name.clone(), None);
+        aside({
+            let guest = guest.clone();
+            move || {
+                let made = create_container_staged(req, &|s| create_job_stage(&stage_of, s));
+                if made.is_err() {
+                    timely_core::nat::delete_rules_for_guest(&server.id, &server.ip);
+                }
+                cloud::made(&guest, made.is_ok())?;
+                made?;
+                create_job_stage(&stage_of, "starting");
+                container_action(&server.id, "start").map_err(|e| format!("The server is there but did not start: {e}"))
+            }
+        }).await?;
+        Ok(created_text("container", &name, &guest))
     });
-    (StatusCode::ACCEPTED, Json(json!({ "ok": true, "data": { "server": server, "job": job } }))).into_response()
+    answer
 }
 
 async fn api_get_cloud_job(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> impl IntoResponse {
     if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
     let job = CREATE_JOBS.lock().unwrap().get(&id).cloned();
-    cloud_answer(job.map(|j| json!({ "stage": j.stage, "done": j.done, "error": j.error })).ok_or_else(|| format!("Job '{id}' not found")))
+    cloud_answer(job.map(|j| {
+        let mut view = json!({ "stage": j.stage, "done": j.done, "error": j.error });
+        if let Some(log) = j.log {
+            view["log"] = json!(log.lock().unwrap_or_else(|e| e.into_inner()).text());
+        }
+        view
+    }).ok_or_else(|| format!("Job '{id}' not found")))
 }
 
 /// The server, if it is one of this customer.
@@ -3582,17 +3696,20 @@ fn server_of(customer: &str, server: &str) -> Result<(bool, cloud::Server, Guest
     let s = c.server(server)?.clone();
     let guest = s.guest().ok_or_else(|| format!("Server '{server}' not found"))?;
     if s.making {
-        return Err("The server is still being made".into());
+        return Err(STILL_MADE.into());
     }
     Ok((c.suspended, s, guest))
 }
 
 async fn api_get_server(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>) -> impl IntoResponse {
     if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
-    let found = customer_now(id).await.and_then(|c| {
+    cloud_answer(server_now(id, server).await)
+}
+
+async fn server_now(id: String, server: String) -> Result<serde_json::Value, String> {
+    customer_now(id).await.and_then(|c| {
         c["servers"].as_array().and_then(|all| all.iter().find(|s| s["id"] == server.as_str()).cloned()).ok_or_else(|| format!("Server '{server}' not found"))
-    });
-    cloud_answer(found)
+    })
 }
 
 async fn api_server_action(State(state): State<AppState>, headers: HeaderMap, Path((id, server, action)): Path<(String, String, String)>) -> impl IntoResponse {
@@ -3602,7 +3719,7 @@ async fn api_server_action(State(state): State<AppState>, headers: HeaderMap, Pa
         return cloud_answer::<()>(Err("The action must be start, stop, restart or kill".into()));
     }
     if suspended && matches!(action.as_str(), "start" | "restart") {
-        return cloud_answer::<()>(Err("This customer is suspended".into()));
+        return cloud_answer::<()>(Err(SUSPENDED.into()));
     }
     let _lock = match action.as_str() {
         "start" | "restart" => match busy::begin_or_wait(&guest, "a start", true).await {
@@ -3630,8 +3747,11 @@ async fn api_server_action(State(state): State<AppState>, headers: HeaderMap, Pa
 }
 
 async fn api_remove_server(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>) -> impl IntoResponse {
-    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
-    let (_, s, guest) = match server_of(&id, &server) { Ok(x) => x, Err(e) => return cloud_answer::<()>(Err(e)) };
+    let by_key = match require_cloud(&state, &headers).await { Ok(k) => k, Err(e) => return e.into_response() };
+    let (suspended, s, guest) = match server_of(&id, &server) { Ok(x) => x, Err(e) => return cloud_answer::<()>(Err(e)) };
+    if by_key && suspended {
+        return cloud_answer::<()>(Err(SUSPENDED.into()));
+    }
     if !s.made_by_cloud {
         return cloud_answer::<()>(Err("An administrator handed over this server, so only an administrator can remove it".into()));
     }
@@ -3639,7 +3759,7 @@ async fn api_remove_server(State(state): State<AppState>, headers: HeaderMap, Pa
         Ok(lock) => lock,
         Err(e) => return (StatusCode::CONFLICT, Json(json!({ "error": e }))).into_response(),
     };
-    let name = s.id.clone();
+    let (name, target) = (s.id.clone(), s.id.clone());
     let res = aside(move || {
         let ctid = timely_core::lxc::ct_id(&name);
         if timely_core::lxc::is_ct_running_live(&name) {
@@ -3648,11 +3768,434 @@ async fn api_remove_server(State(state): State<AppState>, headers: HeaderMap, Pa
         if std::path::Path::new("/var/lib/lxc").join(&name).exists() {
             container_action(&name, "destroy")?;
         }
+        timely_core::nat::delete_rules_for_guest(&name, &s.ip);
         timely_core::forget::guest(&GuestRef::Ct(name, ctid));
         Ok(())
     }).await;
-    state.tasks.record_instant("ct-destroy", &s.id, &res).await;
+    state.tasks.record_instant("ct-destroy", &target, &res).await;
     cloud_answer(res)
+}
+
+/// A server that the web panel may change: one of this customer, made through
+/// it, and the customer is not suspended.
+fn own_server(customer: &str, server: &str) -> Result<cloud::Server, String> {
+    let (suspended, s, _) = server_of(customer, server)?;
+    if suspended {
+        return Err(SUSPENDED.into());
+    }
+    if s.kind == "vm" {
+        return Err(cloud::NO_VM.into());
+    }
+    if !s.made_by_cloud {
+        return Err("An administrator handed over this server. It can only be started and stopped here".into());
+    }
+    Ok(s)
+}
+
+type Held = (cloud::Server, Option<busy::GuestLock>);
+
+/// The same, and nothing else changes it in the meantime.
+async fn hold_server(customer: &str, server: &str, what: &str, beside_backup: bool) -> Result<Held, axum::response::Response> {
+    let refuse = |e| cloud_answer::<()>(Err(e));
+    let s = own_server(customer, server).map_err(refuse)?;
+    let lock = busy::begin_or_wait(&GuestRef::Ct(s.id, None), what, beside_backup).await.map_err(conflict)?;
+    // It may have been removed while this waited.
+    Ok((own_server(customer, server).map_err(refuse)?, lock))
+}
+
+fn in_own_network(s: &cloud::Server) -> Result<(), String> {
+    if s.ip.is_empty() { Err("This server is not in the network of the customer, so its ports are set by an administrator".into()) } else { Ok(()) }
+}
+
+async fn api_resize_server(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>, Json(want): Json<cloud::NewSize>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let (s, _lock) = match hold_server(&id, &server, "a change of size", false).await { Ok(h) => h, Err(e) => return e };
+    let (customer, name) = (id.clone(), s.id.clone());
+    let res = aside(move || {
+        let want = cloud::resize(&customer, &name, &want, &guest_sizes())?;
+        let done = list_containers().and_then(|all| all.into_iter().find(|c| c.name == name).ok_or_else(|| format!("Server '{name}' not found")))
+            .and_then(|now| timely_core::cloud_server::apply_size(&want, &now));
+        cloud::resized(&name, &guest_sizes())?;
+        done
+    }).await;
+    state.tasks.record_instant("ct-config", &s.id, &res.as_ref().map(|_| ()).map_err(Clone::clone)).await;
+    let restart = match res { Ok(r) => r, Err(e) => return cloud_answer::<()>(Err(e)) };
+    drop(_lock);
+    cloud_answer(server_now(id, server).await.map(|mut view| {
+        view["restart_needed"] = json!(restart);
+        view
+    }))
+}
+
+#[derive(Deserialize)]
+struct OpenPort {
+    port: u16,
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+async fn api_open_port(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>, Json(req): Json<OpenPort>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let (s, _lock) = match hold_server(&id, &server, "a change of settings", true).await { Ok(h) => h, Err(e) => return e };
+    let name = s.id.clone();
+    let res = aside(move || {
+        in_own_network(&s)?;
+        let label: String = req.label.unwrap_or_default().chars().filter(|c| !c.is_control()).take(40).collect();
+        let protocol = req.protocol.unwrap_or_else(|| "tcp".into());
+        timely_core::nat::add_cloud_rule(&s.id, &s.ip, req.port, &protocol, label.trim(), cloud::load().ports)
+    }).await;
+    state.tasks.record_instant("cloud-port-open", &name, &res.as_ref().map(|_| ()).map_err(Clone::clone)).await;
+    cloud_answer(res.map(|r| port_view(&r)))
+}
+
+async fn api_close_port(State(state): State<AppState>, headers: HeaderMap, Path((id, server, port)): Path<(String, String, String)>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let (s, _lock) = match hold_server(&id, &server, "a change of settings", true).await { Ok(h) => h, Err(e) => return e };
+    let name = s.id.clone();
+    let res = aside(move || timely_core::nat::remove_cloud_rule(&s.id, &port)).await;
+    state.tasks.record_instant("cloud-port-close", &name, &res).await;
+    cloud_answer(res)
+}
+
+const NOT_RUNNING: &str = "The server is switched off. Start it first";
+
+async fn is_running(name: &str) -> bool {
+    let name = name.to_string();
+    aside(move || Ok(timely_core::lxc::is_ct_running_live(&name))).await.unwrap_or(false)
+}
+
+#[derive(Deserialize)]
+struct NewPassword {
+    password: String,
+}
+
+async fn api_server_password(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>, Json(req): Json<NewPassword>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let (s, _lock) = match hold_server(&id, &server, "a change of settings", true).await { Ok(h) => h, Err(e) => return e };
+    let res = if is_running(&s.id).await { timely_core::cloud_server::set_password(&s.id, &req.password).await } else { Err(NOT_RUNNING.into()) };
+    state.tasks.record_instant("cloud-password", &s.id, &res).await;
+    cloud_answer(res)
+}
+
+#[derive(Deserialize)]
+struct NewKeys {
+    keys: Vec<String>,
+}
+
+async fn api_server_keys(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>, Json(req): Json<NewKeys>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let (s, _lock) = match hold_server(&id, &server, "a change of settings", true).await { Ok(h) => h, Err(e) => return e };
+    let res = if is_running(&s.id).await { timely_core::cloud_server::set_ssh_keys(&s.id, &req.keys).await } else { Err(NOT_RUNNING.into()) };
+    state.tasks.record_instant("cloud-ssh-keys", &s.id, &res).await;
+    cloud_answer(res)
+}
+
+fn require_replaceable(storage: &str) -> Result<(), String> {
+    if timely_core::cloud_server::can_replace(storage) { Ok(()) } else { Err("This is not possible for servers on a ZFS storage yet".into()) }
+}
+
+#[derive(Deserialize)]
+struct Reinstall {
+    image: String,
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    ssh_key: Option<String>,
+}
+
+async fn api_reinstall_server(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>, Json(req): Json<Reinstall>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let all = cloud::load();
+    let checked = cloud::check_login(req.password.as_deref(), req.ssh_key.as_deref())
+        .and_then(|()| if all.images.contains(&req.image) { Ok(()) } else { Err(format!("The image '{}' is not offered", req.image)) })
+        .and_then(|()| require_replaceable(&all.storage));
+    if let Err(e) = checked { return cloud_answer::<()>(Err(e)); }
+    let (s, lock) = match hold_server(&id, &server, "a new installation", false).await { Ok(h) => h, Err(e) => return e };
+    let (job, net) = (create_job_new(), all.customer(&id).ok().and_then(|c| c.net));
+    let (stage_of, name, image) = (job.clone(), s.id.clone(), req.image.clone());
+    start_cloud_job(&state, job.clone(), "cloud-reinstall", s.id.clone(), lock, async move {
+        aside(move || {
+            let size = guest_sizes().into_iter().find(|g| g.guest == GuestRef::Ct(s.id.clone(), timely_core::lxc::ct_id(&s.id))).ok_or_else(|| format!("Server '{}' not found", s.id))?;
+            let want = cloud::NewServer {
+                kind: None, request_id: None, label: s.label.clone(), image: req.image, cores: size.cores, memory_mb: size.memory_mb, disk_gb: size.disk_gb,
+                password: req.password, ssh_key: req.ssh_key,
+            };
+            timely_core::cloud_server::reinstall(&s, net, &all.storage, &want, &|stage| create_job_stage(&stage_of, stage))
+        }).await?;
+        cloud::edit_server(&id, &name, |s| { s.image = image; Ok(()) })?;
+        Ok("New system installed".into())
+    });
+    accepted(&server, &job)
+}
+
+fn backup_view(b: &cloud::Backup) -> serde_json::Value {
+    json!({ "id": b.id, "made_at": b.made_at, "size_bytes": b.size_bytes, "kind": if b.nightly { "nightly" } else { "manual" }, "image": b.image })
+}
+
+async fn api_server_backups(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    cloud_answer(server_of(&id, &server).map(|(_, s, _)| timely_core::cloud_server::backups(&s).iter().map(backup_view).collect::<Vec<_>>()))
+}
+
+async fn api_back_up_server(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let storage = cloud::load().storage;
+    if let Err(e) = require_replaceable(&storage) { return cloud_answer::<()>(Err(e)); }
+    let (s, lock) = match hold_server(&id, &server, "a backup", false).await { Ok(h) => h, Err(e) => return e };
+    if timely_core::cloud_server::backups(&s).iter().filter(|b| !b.nightly).count() >= timely_core::cloud_server::MANUAL_MAX {
+        return cloud_answer::<()>(Err(format!("A server can have {} backups of its own. Delete one first", timely_core::cloud_server::MANUAL_MAX)));
+    }
+    let job = create_job_new();
+    create_job_stage(&job, "backing up");
+    start_cloud_job(&state, job.clone(), "ct-backup", s.id.clone(), lock, async move {
+        timely_core::cloud_server::back_up(&id, &s, &storage, false).await.map(|b| format!("Backup {}", b.file))
+    });
+    accepted(&server, &job)
+}
+
+async fn api_nightly_backups(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>, Json(req): Json<Switch>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let res = own_server(&id, &server).and_then(|s| {
+        if req.on { require_replaceable(&cloud::load().storage)?; }
+        timely_core::cloud_server::set_nightly(&id, &s.id, req.on)
+    });
+    state.tasks.record_instant("cloud-nightly", &server, &res).await;
+    cloud_answer(res.map(|()| json!({ "on": req.on })))
+}
+
+#[derive(Deserialize)]
+struct Switch {
+    on: bool,
+}
+
+async fn api_delete_server_backup(State(state): State<AppState>, headers: HeaderMap, Path((id, server, backup)): Path<(String, String, String)>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let (s, _lock) = match hold_server(&id, &server, "the removal of a backup", false).await { Ok(h) => h, Err(e) => return e };
+    let name = s.id.clone();
+    let res = aside(move || timely_core::cloud_server::delete_backup(&id, &s.id, &backup)).await;
+    state.tasks.record_instant("cloud-backup-delete", &name, &res).await;
+    cloud_answer(res)
+}
+
+async fn api_restore_server(State(state): State<AppState>, headers: HeaderMap, Path((id, server, backup)): Path<(String, String, String)>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let (s, lock) = match hold_server(&id, &server, "a restore", false).await { Ok(h) => h, Err(e) => return e };
+    let Some(b) = timely_core::cloud_server::backups(&s).into_iter().find(|b| b.id == backup) else {
+        return cloud_answer::<()>(Err(format!("Backup '{backup}' not found")));
+    };
+    let job = create_job_new();
+    create_job_stage(&job, "restoring");
+    start_cloud_job(&state, job.clone(), "ct-restore", s.id.clone(), lock, async move {
+        let (name, image, file) = (s.id.clone(), b.image.clone(), b.file.clone());
+        aside(move || timely_core::cloud_server::restore(&s, &b)).await?;
+        cloud::edit_server(&id, &name, |s| { s.image = image; Ok(()) })?;
+        Ok(format!("Restored {file}"))
+    });
+    accepted(&server, &job)
+}
+
+/// One after the other, so that a small host is not busy with nothing else.
+async fn cloud_nightly_backups(tasks: TaskStore) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        let due = aside(|| Ok(timely_core::cloud_server::due_tonight())).await.unwrap_or_default();
+        for (customer, server) in due {
+            // Busy: in the next round.
+            let Ok((s, lock)) = hold_server(&customer, &server.id, "a backup", false).await else { continue };
+            timely_core::cloud_server::tried_tonight(&customer, &s.id);
+            let tid = tasks.start_as("ct-backup", &s.id, "timely-cloud").await;
+            let storage = cloud::load().storage;
+            let res = match require_replaceable(&storage) {
+                Ok(()) => timely_core::cloud_server::back_up(&customer, &s, &storage, true).await,
+                Err(e) => Err(e),
+            };
+            drop(lock);
+            tasks.finish(&tid, res.is_ok(), res.map_or_else(|e| e, |b| format!("Backup {}", b.file))).await;
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Setup {
+    script: String,
+}
+
+/// Servers in which a script runs.
+static SETTING_UP: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+struct SettingUp(String);
+
+impl SettingUp {
+    fn new(server: &str) -> Option<Self> {
+        let mut all = SETTING_UP.lock().unwrap_or_else(|e| e.into_inner());
+        if all.iter().any(|s| s == server) {
+            return None;
+        }
+        all.push(server.to_string());
+        Some(Self(server.to_string()))
+    }
+}
+
+impl Drop for SettingUp {
+    fn drop(&mut self) {
+        SETTING_UP.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| *s != self.0);
+    }
+}
+
+/// The customer could do the same in the console. The server is not locked:
+/// ports, keys and size can be changed while something is being installed.
+async fn api_set_up_server(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>, Json(req): Json<Setup>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    if let Err(e) = timely_core::cloud_server::check_script(&req.script) { return cloud_answer::<()>(Err(e)); }
+    let (s, lock) = match hold_server(&id, &server, "a change of settings", true).await { Ok(h) => h, Err(e) => return e };
+    drop(lock);
+    if !is_running(&s.id).await {
+        return cloud_answer::<()>(Err(NOT_RUNNING.into()));
+    }
+    let Some(mark) = SettingUp::new(&s.id) else { return conflict("Another script is running in this server".into()) };
+    let (job, log) = (create_job_new(), Arc::default());
+    create_job_stage(&job, "setting up");
+    if let Some(j) = CREATE_JOBS.lock().unwrap().get_mut(&job) {
+        j.log = Some(Arc::clone(&log));
+    }
+    start_cloud_job(&state, job.clone(), "cloud-setup", s.id.clone(), None, async move {
+        let _mark = mark;
+        timely_core::cloud_server::set_up(&s.id, &req.script, log).await.map(|()| "Setup finished".into())
+    });
+    accepted(&server, &job)
+}
+
+struct ConsoleTicket {
+    customer: String,
+    server: String,
+    /// The key the web panel had then.
+    key: String,
+    made: std::time::Instant,
+}
+
+static CONSOLE_TICKETS: std::sync::Mutex<Option<HashMap<String, ConsoleTicket>>> = std::sync::Mutex::new(None);
+const TICKET_LIFE: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn api_console_ticket(State(state): State<AppState>, headers: HeaderMap, Path((id, server)): Path<(String, String)>) -> impl IntoResponse {
+    if let Err(e) = require_cloud(&state, &headers).await { return e.into_response(); }
+    let s = match own_server(&id, &server) { Ok(s) => s, Err(e) => return cloud_answer::<()>(Err(e)) };
+    let Some(key) = cloud::key_mark() else { return cloud_answer::<()>(Err("Timely Cloud is switched off".into())) };
+    if !is_running(&s.id).await {
+        return cloud_answer::<()>(Err(NOT_RUNNING.into()));
+    }
+    let ticket = timely_core::auth::random_hex(32);
+    {
+        let mut all = CONSOLE_TICKETS.lock().unwrap_or_else(|e| e.into_inner());
+        let all = all.get_or_insert_with(HashMap::new);
+        all.retain(|_, t| t.made.elapsed() < TICKET_LIFE);
+        if all.len() >= 500 {
+            return conflict("Too many consoles are being opened. Try again in a moment".into());
+        }
+        all.insert(ticket.clone(), ConsoleTicket { customer: id, server: s.id, key, made: std::time::Instant::now() });
+    }
+    cloud_answer(Ok(json!({ "ticket": ticket })))
+}
+
+#[derive(Deserialize)]
+struct TicketQuery {
+    #[serde(default)]
+    ticket: String,
+}
+
+/// The ticket is all that is asked for: a browser cannot send the key, and must
+/// not have it.
+async fn ws_cloud_console(Query(q): Query<TicketQuery>, ws: WebSocketUpgrade) -> impl IntoResponse {
+    let ticket = CONSOLE_TICKETS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|all| all.remove(&q.ticket)).filter(|t| t.made.elapsed() < TICKET_LIFE);
+    let Some(ticket) = ticket.filter(may_use_console) else {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "This ticket does not work any more" }))).into_response();
+    };
+    ws.max_message_size(256 * 1024).on_upgrade(move |socket| cloud_console(socket, ticket)).into_response()
+}
+
+fn may_use_console(t: &ConsoleTicket) -> bool {
+    cloud::key_mark().as_ref() == Some(&t.key) && own_server(&t.customer, &t.server).is_ok()
+}
+
+/// Consoles that are open, for each server.
+static CONSOLES_OPEN: std::sync::Mutex<Option<HashMap<String, usize>>> = std::sync::Mutex::new(None);
+
+struct OpenConsole(String);
+
+impl OpenConsole {
+    fn new(server: &str) -> Option<Self> {
+        let mut all = CONSOLES_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        let n = all.get_or_insert_with(HashMap::new).entry(server.to_string()).or_insert(0);
+        (*n < 5).then(|| *n += 1).map(|()| Self(server.to_string()))
+    }
+}
+
+impl Drop for OpenConsole {
+    fn drop(&mut self) {
+        if let Some(all) = CONSOLES_OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            if let Some(n) = all.get_mut(&self.0) {
+                *n -= 1;
+                if *n == 0 {
+                    all.remove(&self.0);
+                }
+            }
+        }
+    }
+}
+
+async fn cloud_console(ws: WebSocket, ticket: ConsoleTicket) {
+    let (mut to, mut from) = ws.split();
+    let opened = OpenConsole::new(&ticket.server).ok_or_else(|| "Five consoles of this server are open already".to_string());
+    let (_open, term) = match opened.and_then(|o| timely_core::cloud_server::Terminal::open(&ticket.server).map(|t| (o, t))) {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = to.send(Message::Binary(format!("{e}\r\n").into_bytes().into())).await;
+            let _ = to.close().await;
+            return;
+        }
+    };
+    let show = async {
+        let mut buf = vec![0u8; 16 * 1024];
+        let mut alive = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            let message = tokio::select! {
+                n = term.read(&mut buf) => if n == 0 { break } else { Message::Binary(buf[..n].to_vec().into()) },
+                // Notices a browser that is gone.
+                _ = alive.tick() => Message::Ping(Vec::new().into()),
+            };
+            if to.send(message).await.is_err() {
+                break;
+            }
+        }
+    };
+    let type_in = async {
+        while let Some(Ok(message)) = from.next().await {
+            match message {
+                Message::Binary(data) => if !term.write(&data).await { break },
+                Message::Text(text) => if let Ok(size) = serde_json::from_str::<TerminalSize>(&text) { term.resize(size.cols, size.rows) },
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+    };
+    let allowed = async {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if !may_use_console(&ticket) {
+                break;
+            }
+        }
+    };
+    tokio::select! { _ = show => {}, _ = type_in => {}, _ = allowed => {} }
+    term.end().await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), to.close()).await;
+}
+
+#[derive(Deserialize)]
+struct TerminalSize {
+    cols: u16,
+    rows: u16,
 }
 
 /// `customer` empty: take it back.

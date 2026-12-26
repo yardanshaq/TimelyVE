@@ -49,7 +49,7 @@ impl Utf8Stream {
 
 /// Length of the escape sequence at the start of `s`, which begins with ESC.
 /// None when its end has not arrived yet.
-fn escape_len(s: &str) -> Option<usize> {
+pub(crate) fn escape_len(s: &str) -> Option<usize> {
     let b = s.as_bytes();
     match *b.get(1)? {
         b'[' => {

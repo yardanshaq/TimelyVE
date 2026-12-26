@@ -256,6 +256,7 @@ fn guest_service(v: &SdnVnet) -> crate::guest_dhcp::Service {
         range: v.dhcp_range.clone(),
         pid_file: format!("/run/timely-dnsmasq-{}.pid", v.name),
         lease_file: format!("/run/timely/dnsmasq-{}.leases", v.name),
+        only: None,
     }
 }
 

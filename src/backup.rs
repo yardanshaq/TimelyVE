@@ -1857,7 +1857,7 @@ async fn restore_backup_from_path(
 
 /// For tar, which leaves all of this out otherwise: programs in a restored
 /// container would have lost their capabilities.
-const ATTRIBUTES: [&str; 4] = ["--acls", "--xattrs", "--xattrs-include=security.capability", "--xattrs-include=user.*"];
+pub(crate) const ATTRIBUTES: [&str; 4] = ["--acls", "--xattrs", "--xattrs-include=security.capability", "--xattrs-include=user.*"];
 
 fn ct_id_in(config: &str) -> Option<u32> {
     config.lines().find_map(|l| l.trim().strip_prefix("# timely-ctid:")?.trim().parse().ok())

@@ -37,6 +37,9 @@ pub struct NatRule {
     pub enabled: bool,
     #[serde(default)]
     pub label: String,
+    /// `ssh` or `port`: made through Timely Cloud for the server of a customer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cloud: String,
     /// managed (ours, in config) | external (pre-existing host DNAT)
     #[serde(default = "default_source")]
     pub source: String,
@@ -67,6 +70,9 @@ pub struct AddNatRuleRequest {
     pub proto: String,
     #[serde(default)]
     pub label: String,
+    /// Set by the panel only.
+    #[serde(skip)]
+    pub cloud: Option<(String, crate::cloud::PortRange)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -253,21 +259,65 @@ fn port_taken(proto: &str, port: u16, rules: &[NatRule], live: &[(String, u16, S
 }
 
 fn allocate_port(req: &AddNatRuleRequest, rules: &[NatRule]) -> Result<u16, String> {
-    let (start, end) = alloc_range(req.guest_port, &req.proto);
+    let (start, end) = req.cloud.as_ref().map_or_else(|| alloc_range(req.guest_port, &req.proto), |(_, ports)| (ports.from, ports.to));
     let live = live_dnat();
     let listening = listening_ports();
     // Deterministic pseudo-random start (Timely used RANDOM) so repeated
     // guests spread across the range instead of clustering at the bottom.
     let seed = req.guest_ip.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32))
         ^ (req.guest_port as u32).wrapping_mul(2654435761);
-    let span = (end - start + 1) as u32;
+    let span = u32::from(end - start) + 1;
     for i in 0..span {
-        let port = start + ((seed + i) % span) as u16;
+        let port = start + ((seed.wrapping_add(i)) % span) as u16;
         if !port_taken(&req.proto, port, rules, &live, &listening) {
             return Ok(port);
         }
     }
+    if req.cloud.is_some() {
+        return Err(format!("No port is free any more. An administrator can allow more than {start} to {end} under Timely Cloud"));
+    }
     Err(format!("no free public port in range {start}-{end} for {}/{}", req.guest_port, req.proto))
+}
+
+/// What people reach a server of a customer by.
+pub fn cloud_rules() -> Vec<NatRule> {
+    load_rules().into_iter().filter(|r| r.enabled && !r.cloud.is_empty()).collect()
+}
+
+/// Ports a customer may open for one server, besides SSH.
+const CLOUD_PORTS: usize = 10;
+
+/// Open a port of the server of a customer. Which one of this host it gets is
+/// decided here.
+pub fn add_cloud_rule(server: &str, ip: &str, port: u16, proto: &str, label: &str, ports: crate::cloud::PortRange) -> Result<NatRule, String> {
+    let _lock = crate::state::lock();
+    let kind = if label.is_empty() && port == 22 && proto == "tcp" { "ssh" } else { "port" };
+    let own: Vec<NatRule> = load_rules().into_iter().filter(|r| r.guest_name == server && r.guest_ip == ip).collect();
+    if let Some(there) = own.iter().find(|r| r.guest_port == port && r.proto == proto) {
+        return Err(format!("Port {port}/{proto} is open already, as port {}", there.public_port));
+    }
+    if kind == "port" && own.iter().filter(|r| r.cloud == "port").count() >= CLOUD_PORTS {
+        return Err(format!("A server can have {CLOUD_PORTS} open ports"));
+    }
+    add_rule(&AddNatRuleRequest {
+        guest_kind: "ct".into(),
+        guest_name: server.into(),
+        guest_ip: ip.into(),
+        public_port: 0,
+        guest_port: port,
+        proto: proto.into(),
+        label: label.into(),
+        cloud: Some((kind.into(), ports)),
+    })
+}
+
+/// Close a port again, if it is one of this server.
+pub fn remove_cloud_rule(server: &str, id: &str) -> Result<(), String> {
+    let _lock = crate::state::lock();
+    if !load_rules().iter().any(|r| r.id == id && r.guest_name == server && r.cloud == "port") {
+        return Err(format!("Port '{id}' not found"));
+    }
+    delete_rule(id)
 }
 
 fn validate(req: &AddNatRuleRequest, rules: &[NatRule]) -> Result<u16, String> {
@@ -343,8 +393,9 @@ fn apply_rule(rule: &NatRule) -> Result<(), String> {
             return Err(format!("iptables apply failed: {}", out.trim()));
         }
     }
-    // MASQUERADE for guest egress (Timely pattern), idempotent.
-    if !iface.is_empty() {
+    // MASQUERADE for guest egress (Timely pattern), idempotent. The networks of
+    // customers have it already.
+    if !iface.is_empty() && rule.cloud.is_empty() {
         let masq = ["-t", "nat", "-C", "POSTROUTING", "-s", &rule.guest_ip, "-o", &iface, "-j", "MASQUERADE"];
         if !run(bin, &masq).0 {
             let add = ["-t", "nat", "-A", "POSTROUTING", "-s", &rule.guest_ip, "-o", &iface, "-j", "MASQUERADE"];
@@ -417,6 +468,7 @@ pub fn overview(guests: Vec<NatGuest>) -> NatOverview {
             guest_port: *gport,
             proto: proto.clone(),
             enabled: true,
+            cloud: String::new(),
             label: if legacy_allocations().iter().any(|(pp, ip, gp)| pp == dport && ip == gip && gp == gport) {
                 "legacy allocation (portsetup.db)".into()
             } else {
@@ -502,6 +554,7 @@ pub fn add_rule(req: &AddNatRuleRequest) -> Result<NatRule, String> {
         proto: req.proto.clone(),
         enabled: true,
         label: req.label.clone(),
+        cloud: req.cloud.as_ref().map_or(String::new(), |(kind, _)| kind.clone()),
         source: "managed".into(),
         status: "active".into(),
         orphan: false,
@@ -556,6 +609,7 @@ pub fn add_timely_port_bundle(kind: &str, name: &str, guest_ip: &str) -> Result<
             guest_port: *guest_port,
             proto: proto.to_string(),
             label: "timely port pack".into(),
+            cloud: None,
         };
         created.push(add_rule(&req)?);
     }
@@ -649,7 +703,7 @@ mod tests {
     fn reserved_panel_port_rejected() {
         let req = AddNatRuleRequest {
             guest_kind: "ct".into(), guest_name: "x".into(), guest_ip: "10.0.0.5".into(),
-            public_port: 8006, guest_port: 80, proto: "tcp".into(), label: String::new(),
+            public_port: 8006, guest_port: 80, proto: "tcp".into(), label: String::new(), cloud: None,
         };
         assert!(validate(&req, &[]).is_err());
     }
@@ -663,7 +717,7 @@ mod tests {
     fn public_guest_ip_rejected() {
         let req = AddNatRuleRequest {
             guest_kind: "ct".into(), guest_name: "x".into(), guest_ip: "8.8.8.8".into(),
-            public_port: 2201, guest_port: 22, proto: "tcp".into(), label: String::new(),
+            public_port: 2201, guest_port: 22, proto: "tcp".into(), label: String::new(), cloud: None,
         };
         assert!(validate(&req, &[]).is_err());
     }

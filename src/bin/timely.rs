@@ -547,6 +547,8 @@ fn ct_create(args: &[String]) -> Result<(), String> {
         searchdomain: None,
         cpu_limit: None,
         cpu_units: None,
+        authorized_keys: None,
+        pids_max: None,
     };
     let mut start_after = false;
     let mut i = 1;

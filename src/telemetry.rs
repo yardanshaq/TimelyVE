@@ -276,6 +276,11 @@ fn detect_port_forwards() -> Vec<String> {
     out
 }
 
+/// Where this host can be reached, as far as it knows.
+pub fn reachable_address() -> String {
+    Some(detect_public_ipv4()).filter(|ip| !ip.is_empty()).unwrap_or_else(detect_wan_ipv4)
+}
+
 pub fn detect_ipv4_access() -> (String, String, bool, Vec<String>) {
     let wan = detect_wan_ipv4();
     let public = detect_public_ipv4();

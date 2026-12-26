@@ -31,7 +31,7 @@ function serverRow(c, s) {
     : `<button type="button" class="btn-secondary btn-xs" data-cloud-take="${esc(s.id)}" data-kind="${esc(s.kind)}">Take back</button>`;
   return `<tr><td><strong>${esc(s.label)}</strong> <span class="muted">${esc(s.kind.toUpperCase())} ${esc(s.id)}</span></td>
     <td><span class="status-tag status-${running ? "running" : "stopped"}">${esc(s.status)}</span></td>
-    <td>${s.ip ? `<code>${esc(s.ip)}</code>` : "-"}</td>
+    <td>${s.ip ? `<code>${esc(s.ip)}</code>` : "-"}${s.ssh ? `<div class="muted">${esc(`SSH ${s.ssh.host}:${s.ssh.port}`)}</div>` : ""}</td>
     <td>${n(s.cores)} CPU, ${gib(s.memory_mb)}, ${n(s.disk_gb)} GiB</td>
     <td><div class="action-row">${power}${away}</div></td></tr>`;
 }
@@ -73,7 +73,15 @@ export function renderCloudView() {
           <div class="field-group" style="margin:0;"><label>Storage for new servers</label><select name="storage" id="cloud-storage">${pools.map((p) => `<option value="${esc(p.id)}" ${p.id === c.storage ? "selected" : ""}>${esc(p.id)}</option>`).join("")}</select></div>
           <div class="field-group" style="margin:0;flex:1;"><label>Images on offer</label><input name="images" id="cloud-images" value="${esc(c.images.join(", "))}" placeholder="debian/trixie, ubuntu/noble" /></div>
         </div>
-        <h3 class="cloud-sub">Limits for all customers together</h3>${limitFields("total_", c.total)}
+        <h3 class="cloud-sub">How people reach their servers</h3>
+        <div class="cloud-reach">
+          <div class="field-group" style="margin:0;"><label>Public name or address</label><input name="public_host" id="cloud-public-host" value="${esc(c.public_host)}" placeholder="${esc(c.found_host || "cloud.example.com")}" autocapitalize="none" spellcheck="false" /></div>
+          <div class="field-group" style="margin:0;"><label>First port</label><input name="port_from" type="number" min="1024" max="65535" value="${n(c.ports?.from)}" required /></div>
+          <div class="field-group" style="margin:0;"><label>Last port</label><input name="port_to" type="number" min="1024" max="65535" value="${n(c.ports?.to)}" required /></div>
+        </div>
+        <p class="helper-text">Every new server gets a port of this host for SSH, and customers can open more. If the host is behind a router, forward these ports there.</p>
+        <h3 class="cloud-sub">Limits for all customers together</h3>
+        <p class="helper-text">${esc(`This host has ${n(c.host?.cores)} cores and ${gib(c.host?.memory_mb)} of memory, and ${n(c.host?.disk_gb)} GiB of its disk are free.`)}</p>${limitFields("total_", c.total)}
         <h3 class="cloud-sub">Limits for a new customer</h3>${limitFields("new_", c.limits)}
         <div class="action-row" style="margin-top:14px;">
           <button type="submit" class="btn-primary">Save</button>
@@ -164,7 +172,7 @@ export async function handleCloudSubmit(e, { refreshAll }) {
   const button = form.querySelector("[type=submit]");
   button.disabled = true;
   if (formId === "cloud-settings-form") {
-    const body = { enabled: fd.has("enabled"), storage: String(fd.get("storage") || "local"), images: String(fd.get("images") || "").split(","), limits: readLimits(fd, "new_"), total: readLimits(fd, "total_") };
+    const body = { enabled: fd.has("enabled"), storage: String(fd.get("storage") || "local"), images: String(fd.get("images") || "").split(","), limits: readLimits(fd, "new_"), total: readLimits(fd, "total_"), public_host: String(fd.get("public_host") || ""), ports: { from: n(fd.get("port_from")), to: n(fd.get("port_to")) } };
     await run(() => api("/cloud", "PUT", body), "Timely Cloud settings saved.", refreshAll);
   } else if (formId === "cloud-customer-form") {
     const id = form.dataset.edit;

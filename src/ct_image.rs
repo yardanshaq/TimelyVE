@@ -61,7 +61,7 @@ const GIB: u64 = 1024 * 1024 * 1024;
 
 /// An image is sparse, so a full host disk would only show while it is filled,
 /// and then as damaged files. Room for metadata is included.
-fn require_space(dir: &Path, bytes: u64) -> Result<(), String> {
+pub(crate) fn require_space(dir: &Path, bytes: u64) -> Result<(), String> {
     let need = bytes + bytes / 20 + 128 * 1024 * 1024;
     match free_bytes(dir) {
         Some(free) if free < need => Err(format!(

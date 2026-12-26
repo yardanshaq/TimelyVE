@@ -7,6 +7,7 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::inside::Inside;
 use crate::kvm::{sanitize_tag, DATA_ROOT};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,6 +144,13 @@ pub struct CreateContainerRequest {
     pub cpu_limit: Option<f64>,
     #[serde(default)]
     pub cpu_units: Option<u32>,
+    /// The whole file for root, instead of one `ssh_key`.
+    #[serde(default)]
+    pub authorized_keys: Option<String>,
+    /// How many processes there may be, so that one container cannot use up
+    /// those of the host.
+    #[serde(default)]
+    pub pids_max: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -799,14 +807,11 @@ fn read_ct_pve_meta(name: &str, mounts: &[String]) -> (String, String, String, f
 
 /// Earlier versions wrote `10-<name>-eth0.network` into the container. The
 /// first matching file wins in systemd-networkd, so ours sorts before it.
-fn has_static_networkd_file(rootfs_dir: &Path) -> bool {
-    fs::read_dir(rootfs_dir.join("etc/systemd/network")).is_ok_and(|entries| {
-        entries.flatten().any(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            name == "05-timely-eth0.network" || name.starts_with("10-") && name.ends_with("-eth0.network")
-        })
-    })
+fn has_static_networkd_file(disk: &Inside) -> bool {
+    disk.list("etc/systemd/network").iter().any(|name| name == "05-timely-eth0.network" || name.starts_with("10-") && name.ends_with("-eth0.network"))
 }
+
+const INTERFACES: &str = "etc/network/interfaces";
 
 pub fn apply_ct_static_net_to_rootfs(
     rootfs_dir: &Path,
@@ -816,37 +821,23 @@ pub fn apply_ct_static_net_to_rootfs(
     gw6: Option<&str>,
     dns: Option<&str>,
 ) {
+    let Some(disk) = Inside::open(rootfs_dir) else { return };
     let has_v4 = ip_cidr.map(|s| s.contains('/')).unwrap_or(false);
     let has_v6 = ip6_cidr.map(|s| s.contains('/')).unwrap_or(false);
     if !has_v4 && !has_v6 {
-        if has_static_networkd_file(rootfs_dir) {
-            let _ = fs::write(rootfs_dir.join("etc/systemd/network/05-timely-eth0.network"), "[Match]\nName=eth0\n\n[Network]\nDHCP=yes\n");
+        if has_static_networkd_file(&disk) {
+            disk.write("etc/systemd/network/05-timely-eth0.network", "[Match]\nName=eth0\n\n[Network]\nDHCP=yes\n", None, None);
         }
-        let np_file = rootfs_dir.join("etc/netplan/10-lxc.yaml");
-        if let Ok(raw) = fs::read_to_string(&np_file) {
-            if raw.contains("dhcp4: false") {
-                let _ = fs::write(
-                    &np_file,
-                    "network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: true\n",
-                );
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(&np_file, fs::Permissions::from_mode(0o600));
-                }
-            }
+        if disk.read("etc/netplan/10-lxc.yaml").is_some_and(|raw| raw.contains("dhcp4: false")) {
+            disk.write("etc/netplan/10-lxc.yaml", "network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: true\n", Some(0o600), None);
         }
-        let ifaces_path = rootfs_dir.join("etc/network/interfaces");
-        if let Ok(raw) = fs::read_to_string(&ifaces_path) {
-            if raw.contains("iface eth0 inet manual") {
-                let _ = fs::write(&ifaces_path, raw.replace("iface eth0 inet manual", "iface eth0 inet dhcp"));
-            }
+        if let Some(raw) = disk.read(INTERFACES).filter(|raw| raw.contains("iface eth0 inet manual")) {
+            disk.write(INTERFACES, &raw.replace("iface eth0 inet manual", "iface eth0 inet dhcp"), None, None);
         }
         return;
     }
     // 1. systemd-networkd (Debian/Ubuntu/Rocky/Arch templates): disable template DHCP=yes and write static eth0.network
-    let sd_dir = rootfs_dir.join("etc/systemd/network");
-    if sd_dir.exists() {
+    if disk.is_dir("etc/systemd/network") {
         let mut net = String::from("[Match]\nName=eth0\n\n[Network]\nDHCP=no\n");
         if let Some(v4) = ip_cidr.filter(|s| s.contains('/')) {
             net.push_str(&format!("Address={v4}\n"));
@@ -865,26 +856,17 @@ pub fn apply_ct_static_net_to_rootfs(
                 net.push_str(&format!("DNS={s}\n"));
             }
         }
-        let _ = fs::remove_file(sd_dir.join("eth0.network"));
-        let _ = fs::write(sd_dir.join("05-timely-eth0.network"), net);
+        disk.remove("etc/systemd/network", "eth0.network");
+        disk.write("etc/systemd/network/05-timely-eth0.network", &net, None, None);
     }
     // 2. ifupdown (/etc/network/interfaces on Debian/Alpine): prevent dhclient from clobbering static IP
-    let ifaces_path = rootfs_dir.join("etc/network/interfaces");
-    if let Ok(raw) = fs::read_to_string(&ifaces_path) {
-        if raw.contains("iface eth0 inet dhcp") {
-            let replaced = raw.replace("iface eth0 inet dhcp", "iface eth0 inet manual");
-            let _ = fs::write(&ifaces_path, replaced);
-        }
+    if let Some(raw) = disk.read(INTERFACES).filter(|raw| raw.contains("iface eth0 inet dhcp")) {
+        disk.write(INTERFACES, &raw.replace("iface eth0 inet dhcp", "iface eth0 inet manual"), None, None);
     }
     // 3. Netplan (/etc/netplan on Ubuntu Noble/Jammy LXC templates): override template dhcp4 yaml
-    let netplan_dir = rootfs_dir.join("etc/netplan");
-    if netplan_dir.exists() {
-        if let Ok(entries) = fs::read_dir(&netplan_dir) {
-            for e in entries.flatten() {
-                if e.path().extension().and_then(|s| s.to_str()) == Some("yaml") {
-                    let _ = fs::remove_file(e.path());
-                }
-            }
+    if disk.is_dir("etc/netplan") {
+        for name in disk.list("etc/netplan").iter().filter(|n| n.ends_with(".yaml")) {
+            disk.remove("etc/netplan", name);
         }
         let mut yaml = String::from(
             "network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: false\n      dhcp6: false\n      addresses:\n",
@@ -918,13 +900,7 @@ pub fn apply_ct_static_net_to_rootfs(
                 ));
             }
         }
-        let np_file = netplan_dir.join("10-lxc.yaml");
-        let _ = fs::write(&np_file, yaml);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&np_file, fs::Permissions::from_mode(0o600));
-        }
+        disk.write("etc/netplan/10-lxc.yaml", &yaml, Some(0o600), None);
     }
 }
 
@@ -1238,8 +1214,8 @@ fn read_proc_net_bytes(pid: u32) -> u64 {
 }
 
 fn read_ct_dns(name: &str, rootfs_path: &str) -> String {
-    if let Some(found) = fs::read_to_string(format!("{rootfs_path}/etc/resolv.conf"))
-        .ok()
+    if let Some(found) = Inside::open(Path::new(rootfs_path))
+        .and_then(|disk| disk.read("etc/resolv.conf"))
         .map(|s| {
             s.lines()
                 .filter_map(|l| l.trim().strip_prefix("nameserver "))
@@ -1328,6 +1304,16 @@ pub fn create_container(req: CreateContainerRequest) -> Result<(), String> {
 /// "creating" while the template rootfs is downloaded/extracted,
 /// "provisioning" while network/password/SSH/identity/config are applied.
 pub fn create_container_staged(req: CreateContainerRequest, stage: &dyn Fn(&str)) -> Result<(), String> {
+    make_container(req, None, stage)
+}
+
+/// Make a container anew under the ID it has had. The caller holds its lock and
+/// has set the old one aside.
+pub fn create_in_place(req: CreateContainerRequest, id: u32, stage: &dyn Fn(&str)) -> Result<(), String> {
+    make_container(req, Some(id), stage)
+}
+
+fn make_container(req: CreateContainerRequest, place: Option<u32>, stage: &dyn Fn(&str)) -> Result<(), String> {
     ensure_guest_dmi();
     stage("creating");
     let name = sanitize_tag(&req.name)?;
@@ -1349,8 +1335,8 @@ pub fn create_container_staged(req: CreateContainerRequest, stage: &dyn Fn(&str)
         }
         crate::new_guest::require_free_mac(mac, None)?;
     }
-    let new = crate::new_guest::claim_ct(&name, req.ctid)?;
-    let assigned_id = new.id;
+    let new = if place.is_none() { Some(crate::new_guest::claim_ct(&name, req.ctid)?) } else { None };
+    let assigned_id = place.or(new.as_ref().map(|n| n.id)).unwrap_or(100);
 
     // Before a long download, not after it.
     let on_zfs = req.storage.as_deref().is_some_and(|sid| crate::storage_pools::list_pools().iter().any(|p| p.id == sid && p.kind == "zfs"));
@@ -1526,6 +1512,19 @@ pub fn create_container_staged(req: CreateContainerRequest, stage: &dyn Fn(&str)
             }
         }
     }
+    if let Some(keys) = req.authorized_keys.as_deref().filter(|k| !k.is_empty()) {
+        let ssh_dir = Path::new(&orig_rootfs).join("root/.ssh");
+        let _ = fs::create_dir_all(&ssh_dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&ssh_dir, fs::Permissions::from_mode(0o700));
+        }
+        if !Inside::open(Path::new(&orig_rootfs)).is_some_and(|disk| disk.write("root/.ssh/authorized_keys", keys, Some(0o600), None)) {
+            let _ = fs::remove_dir_all(&ct_dir);
+            return Err("The SSH key could not be written into the container".into());
+        }
+    }
     if let Some(ssh_k) = req.ssh_key.as_deref().map(str::trim).filter(|k| !k.is_empty() && !k.contains('\n')) {
         let ssh_dir = Path::new(&orig_rootfs).join("root/.ssh");
         if fs::create_dir_all(&ssh_dir).is_ok() {
@@ -1642,6 +1641,9 @@ pub fn create_container_staged(req: CreateContainerRequest, stage: &dyn Fn(&str)
         }
         if let Some(swap) = req.swap_mb {
             cfg.push_str(&format!("lxc.cgroup2.memory.swap.max = {}M\n", swap));
+        }
+        if let Some(pids) = req.pids_max.filter(|_| fs::read_to_string("/sys/fs/cgroup/cgroup.controllers").is_ok_and(|c| c.split_whitespace().any(|w| w == "pids"))) {
+            cfg.push_str(&format!("lxc.cgroup2.pids.max = {}\n", pids.max(64)));
         }
         if let Some(cores) = req.cores {
             cfg.push_str(&format!("lxc.cgroup2.cpu.max = {}00000 100000\n", cores.clamp(1, 64)));
@@ -2619,15 +2621,6 @@ pub fn update_container(name: &str, req: UpdateContainerRequest) -> Result<(), S
     Ok(())
 }
 
-fn chown_if_unpriv(path: &Path, unpriv: bool) {
-    #[cfg(unix)]
-    if unpriv && path.exists() {
-        let _ = std::os::unix::fs::lchown(path, Some(100_000), Some(100_000));
-    }
-    #[cfg(not(unix))]
-    let _ = (path, unpriv);
-}
-
 fn apply_rootfs_sync_at(
     root: &Path,
     hostname: Option<&str>,
@@ -2641,14 +2634,16 @@ fn apply_rootfs_sync_at(
     unpriv: bool,
     has_eth0: bool,
 ) {
+    const NETPLAN: &str = "etc/netplan/10-lxc.yaml";
+    let owner = unpriv.then_some(100_000);
+    let Some(disk) = Inside::open(root) else { return };
     if has_eth0 {
         apply_ct_static_net_to_rootfs(root, ip4, gw4, ip6, gw6, dns);
     } else {
-        let _ = fs::remove_file(root.join("etc/systemd/network/05-timely-eth0.network"));
+        disk.remove("etc/systemd/network", "05-timely-eth0.network");
     }
-    let np_file = root.join("etc/netplan/10-lxc.yaml");
-    if np_file.exists() && !extra_nics_net.is_empty() {
-        if let Ok(mut yaml) = fs::read_to_string(&np_file) {
+    if let Some(mut yaml) = disk.read(NETPLAN) {
+        if !extra_nics_net.is_empty() {
             for (idx, e_ip4, e_gw4, e_ip6, e_gw6) in extra_nics_net {
                 if e_ip4.is_some() || e_ip6.is_some() {
                     yaml.push_str(&format!("    eth{idx}:\n      dhcp4: false\n      dhcp6: false\n      addresses:\n"));
@@ -2671,12 +2666,10 @@ fn apply_rootfs_sync_at(
                     }
                 }
             }
-            let _ = fs::write(&np_file, yaml);
         }
+        disk.write(NETPLAN, &yaml, None, owner);
     }
-    chown_if_unpriv(&np_file, unpriv);
-    let sd_dir = root.join("etc/systemd/network");
-    if sd_dir.exists() {
+    if disk.is_dir("etc/systemd/network") {
         for (idx, e_ip4, e_gw4, e_ip6, e_gw6) in extra_nics_net {
             if e_ip4.is_some() || e_ip6.is_some() {
                 let mut net = format!("[Match]\nName=eth{idx}\n\n[Network]\nDHCP=no\n");
@@ -2692,18 +2685,17 @@ fn apply_rootfs_sync_at(
                 if let Some(g6) = e_gw6.as_deref().filter(|s| !s.is_empty()) {
                     net.push_str(&format!("Gateway={g6}\n"));
                 }
-                let p = sd_dir.join(format!("05-timely-eth{idx}.network"));
-                let _ = fs::write(&p, net);
-                chown_if_unpriv(&p, unpriv);
+                disk.write(&format!("etc/systemd/network/05-timely-eth{idx}.network"), &net, None, owner);
             }
         }
-        chown_if_unpriv(&sd_dir.join("05-timely-eth0.network"), unpriv);
+        let own = "etc/systemd/network/05-timely-eth0.network";
+        if let Some(text) = disk.read(own) {
+            disk.write(own, &text, None, owner);
+        }
     }
-    if root.join("etc").is_dir() {
+    if disk.is_dir("etc") {
         if let Some(h) = hostname.map(str::trim).filter(|s| !s.is_empty() && !s.contains('\n')) {
-            let hp = root.join("etc/hostname");
-            let _ = fs::write(&hp, format!("{h}\n"));
-            chown_if_unpriv(&hp, unpriv);
+            disk.write("etc/hostname", &format!("{h}\n"), None, owner);
         }
         let mut rconf = Vec::new();
         if let Some(sd) = searchdomain.map(str::trim).filter(|s| !s.is_empty() && !s.contains('\n')) {
@@ -2715,9 +2707,7 @@ fn apply_rootfs_sync_at(
             }
         }
         if !rconf.is_empty() {
-            let rp = root.join("etc/resolv.conf");
-            let _ = fs::write(&rp, format!("{}\n", rconf.join("\n")));
-            chown_if_unpriv(&rp, unpriv);
+            disk.write("etc/resolv.conf", &format!("{}\n", rconf.join("\n")), None, owner);
         }
     }
 }
@@ -2800,16 +2790,9 @@ pub fn sync_ct_network_to_rootfs(name: &str) {
             return;
         }
         let _ = Command::new("modprobe").arg("loop").status();
-        let tmp_mnt = format!("/tmp/timely-netsync-{clean}");
-        let _ = fs::create_dir_all(&tmp_mnt);
-        if Command::new("mount")
-            .args(["-o", "loop", &rootfs_path, &tmp_mnt])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-        {
+        if let Ok(mounted) = crate::workdir::MountedVolume::mount(&rootfs_path, "", "loop") {
             apply_rootfs_sync_at(
-                Path::new(&tmp_mnt),
+                mounted.base(),
                 hostname.as_deref(),
                 ip4.as_deref(),
                 gw4.as_deref(),
@@ -2821,9 +2804,7 @@ pub fn sync_ct_network_to_rootfs(name: &str) {
                 unpriv,
                 has_eth0,
             );
-            let _ = Command::new("umount").arg(&tmp_mnt).status();
         }
-        let _ = fs::remove_dir(&tmp_mnt);
     } else if Path::new(&rootfs_path).is_dir() {
         apply_rootfs_sync_at(
             Path::new(&rootfs_path),
@@ -3494,6 +3475,32 @@ pub fn compute_cpuset_range(ctid: u32, cores: u32, host_cores: u32) -> Option<St
     Some(cpus.into_iter().map(|c| c.to_string()).collect::<Vec<_>>().join(","))
 }
 
+fn cgroup_file(name: &str, file: &str) -> Option<std::path::PathBuf> {
+    [format!("/sys/fs/cgroup/lxc.payload.{name}/{file}"), format!("/sys/fs/cgroup/lxc/{name}/{file}")].into_iter().map(std::path::PathBuf::from).find(|p| p.exists())
+}
+
+/// Memory in use that cannot be freed at once, in MiB.
+pub fn ct_busy_memory_mb(name: &str) -> u64 {
+    let stat = cgroup_file(name, "memory.stat").and_then(|p| fs::read_to_string(p).ok()).unwrap_or_default();
+    let cache: u64 = stat.lines().find_map(|l| l.strip_prefix("inactive_file ")?.trim().parse().ok()).unwrap_or(0);
+    read_ct_cgroup_u64(name, "memory.current").saturating_sub(cache) / (1024 * 1024)
+}
+
+/// Give a running container the CPUs that its next start would give it.
+/// Returns whether it has them now.
+pub fn follow_cores_live(name: &str) -> bool {
+    let Some(file) = cgroup_file(name, "cpuset.cpus") else { return true };
+    let (id, cores, ..) = read_ct_config_meta(name);
+    let host = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    let now = fs::read_to_string(&file).unwrap_or_default();
+    match compute_cpuset_range(id.unwrap_or(100), cores, host).filter(|_| cgroup2_has_cpuset()) {
+        Some(cpus) => fs::write(file, cpus).is_ok(),
+        // Never had a set of its own.
+        None if now.trim().is_empty() => true,
+        None => fs::write(file, format!("0-{}", host - 1)).is_ok(),
+    }
+}
+
 fn cgroup2_has_cpuset() -> bool {
     fs::read_to_string("/sys/fs/cgroup/cgroup.subtree_control")
         .map(|s| s.split_whitespace().any(|c| c == "cpuset"))
@@ -3615,6 +3622,10 @@ pub fn container_action(name: &str, action: &str) -> Result<(), String> {
         let net_mode = read_ct_net_mode(&clean);
         if net_mode == "nat" {
             crate::network::ensure_nat_bridge()?;
+        }
+        // Not without its rules, and never in another network instead.
+        for net in ct_net_values(&clean, ".link").iter().filter_map(|b| crate::cloud_net::number(b)) {
+            crate::cloud_net::ensure(net)?;
         }
         // vmbr1 guests need host DHCP/NAT running before they boot.
         let _ = crate::network::ensure_guest_nat();

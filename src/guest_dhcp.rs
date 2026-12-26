@@ -34,6 +34,9 @@ pub struct Service {
     pub range: String,
     pub pid_file: String,
     pub lease_file: String,
+    /// Only these guests get an address, always the same one. Such a network is
+    /// closed: its guests learn no names of the LAN and get no resolver there.
+    pub only: Option<Vec<(String, Ipv4Addr)>>,
 }
 
 /// Who answers the DNS queries of the guests.
@@ -394,6 +397,10 @@ fn arguments(service: &Service, dns: Dns, resolver: bool, upstream: &str) -> Vec
         args.push("--no-resolv".into());
         args.extend(crate::network::PUBLIC_DNS.split(',').map(|s| format!("--server={s}")));
     }
+    if let Some(guests) = &service.only {
+        args.extend(["--domain-needed", "--bogus-priv", "--stop-dns-rebind"].map(String::from));
+        args.extend(guests.iter().map(|(mac, ip)| format!("--dhcp-host={mac},{ip}")));
+    }
     args
 }
 
@@ -510,7 +517,7 @@ fn serve(service: &Service, before: Option<&Memory>, may_own: bool, next: &mut M
             })
         }
     };
-    let upstream = crate::network::host_dns_servers_csv();
+    let upstream = if service.only.is_some() { crate::network::PUBLIC_DNS.into() } else { crate::network::host_dns_servers_csv() };
     let args = arguments(service, dns, has_resolver(&read("/etc/resolv.conf")), &upstream);
     if running.len() == 1 && running[0].1.get(1..).is_some_and(|a| a == args.as_slice()) {
         return State::Serving(dns);
@@ -557,6 +564,7 @@ fn serving(except: Option<&Service>) -> Vec<Service> {
 pub fn services() -> Vec<Service> {
     let mut out = crate::network::guest_services();
     out.extend(crate::sdn::guest_services());
+    out.extend(crate::cloud_net::guest_services());
     out.retain(|s| Path::new("/sys/class/net").join(&s.bridge).exists());
     out
 }
@@ -657,6 +665,7 @@ mod tests {
             range: "10.10.10.100,10.10.10.200,255.255.255.0".into(),
             pid_file: "/run/timely-guest-dnsmasq.pid".into(),
             lease_file: "/run/timely-guest-dnsmasq.leases".into(),
+            only: None,
         }
     }
 

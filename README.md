@@ -187,26 +187,55 @@ does not include that website; it gives it a small API and keeps the limits.
   the server of the website, never in the browser.
 - Each **customer** has limits for servers, CPU cores, memory and disk. The
   website may set them. The limits for **all customers together** are set in
-  the panel only.
-- New servers are unprivileged containers on the private guest network, made
-  from the images you put on offer. A guest that exists already can be handed
-  to a customer, who can then start and stop it but not remove it.
-- Servers of different customers share the private guest network. Forward
-  ports under **Node → NAT Gateway**.
+  the panel only, and follow from what the host has until you save others.
+- New servers are unprivileged containers, made from the images you put on
+  offer. Virtual machines cannot be made this way yet. A guest that exists
+  already can be handed to a customer, who can then start and stop it, and
+  nothing more.
+- Every customer has **a network of their own** (`10.201.0.0/16` and the
+  following ones). Servers of one customer reach each other and the internet,
+  but no other customer, no other guest, not this host and not its LAN.
+- Every new server gets **a port for SSH** on this host, and customers can open
+  ten more. Set the public name and the range of ports in the panel. Behind a
+  router, forward that range to the host.
+- Backups are stored next to the servers and do not count as disk of the
+  customer: up to three of their own and three nightly ones for each server.
 
-Send `Authorization: TimelyCloud=<key>` with every request to `/api/v1/cloud`:
+Send `Authorization: TimelyCloud=<key>` with every request to `/api/v1/cloud`.
+Answers have `data`, or `error` with a reason. `409` means that something else
+is being done with the server at the moment. A suspended customer can only be
+looked at, and their servers stopped.
 
 | Request | What it does |
 | --- | --- |
-| `GET /info` | Version, images on offer, limits of a new customer |
+| `GET /info` | Version, images on offer, limits of a new customer, `public_host`, and `abilities`: what this host can do |
 | `GET /customers`, `GET /customers/{id}` | Customers with limits, usage and servers |
 | `POST /customers` | `{"id":"ann","name":"Ann","limits":{"servers":2,"cores":2,"memory_mb":2048,"disk_gb":20}}`; without `limits`, those of a new customer |
 | `PUT /customers/{id}`, `DELETE /customers/{id}` | Change `name`, `limits`, `suspended`; remove a customer without servers |
-| `POST /customers/{id}/servers` | `{"label":"web","image":"debian/trixie","cores":1,"memory_mb":512,"disk_gb":5,"password":"…","ssh_key":"…"}` answers with a `job` |
-| `GET /jobs/{job}` | `stage`, `done`, `error` of a server that is being made |
-| `GET /customers/{id}/servers/{server}` | Status, address and usage |
-| `POST /customers/{id}/servers/{server}/{action}` | `start`, `stop`, `restart`, `kill` |
-| `DELETE /customers/{id}/servers/{server}` | Remove a stopped server and its disk |
+| `POST /customers/{id}/servers` | `{"label":"web","image":"debian/trixie","cores":1,"memory_mb":512,"disk_gb":5,"password":"…","ssh_key":"…","request_id":"…"}` answers with a `job`. The same `request_id` makes no second server |
+| `GET /jobs/{job}` | `stage`, `done`, `error`, and the `log` of a script |
+
+These begin with `/customers/{id}/servers/{server}`:
+
+| Request | What it does |
+| --- | --- |
+| `GET` | Status, size, address, usage, `ssh`, `ports`, `busy` |
+| `PUT` | `{"cores":2,"memory_mb":1024,"disk_gb":10}`; a disk only grows. Answers with `restart_needed` |
+| `DELETE` | Remove a stopped server with its disk, ports and backups |
+| `POST /start`, `/stop`, `/restart`, `/kill` | |
+| `POST /ports`, `DELETE /ports/{port}` | `{"port":8080,"protocol":"tcp","label":"web"}`; the host chooses the public port |
+| `POST /password` | `{"password":"…"}` for root, while the server runs |
+| `PUT /ssh-keys` | `{"keys":["…"]}` replaces the keys that came from the website |
+| `POST /reinstall` | `{"image":"…","password":"…","ssh_key":"…"}` answers with a `job`. If it fails, the old system stays |
+| `POST /setup` | `{"script":"…"}` runs it as root in the server, for up to 30 minutes, and answers with a `job` |
+| `GET /backups`, `POST /backups` | List; make one, which answers with a `job` |
+| `DELETE /backups/{backup}`, `POST /backups/{backup}/restore` | Restoring answers with a `job` |
+| `PUT /backups/nightly` | `{"on":true}` |
+| `POST /console` | `{"ticket":"…"}` for one console, valid for 30 seconds |
+
+`GET /console?ticket=…` is a WebSocket and needs no key: binary frames are the
+terminal in both directions, and a text frame `{"cols":80,"rows":24}` sets its
+size.
 
 ## Building from source
 
