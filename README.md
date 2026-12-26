@@ -13,7 +13,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/backend-Rust-orange.svg" alt="Backend: Rust">
-  <img src="https://img.shields.io/badge/version-1.0.1-informational.svg" alt="Version 1.0.1">
+  <img src="https://img.shields.io/badge/version-1.1.0-informational.svg" alt="Version 1.1.0">
   <img src="https://img.shields.io/badge/platform-Debian%2013%20%7C%20Ubuntu-lightgrey.svg" alt="Platform: Debian 13 / Ubuntu">
   <img src="https://img.shields.io/badge/arch-x86__64-lightgrey.svg" alt="Architecture: x86_64">
 </p>

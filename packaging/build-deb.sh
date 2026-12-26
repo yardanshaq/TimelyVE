@@ -21,15 +21,14 @@ install -m 0644 LICENSE "$STAGE/usr/share/doc/timelyve/copyright"
 cat > "$STAGE/usr/share/doc/timelyve/changelog.Debian" <<EOF
 timelyve (${VERSION}) trixie; urgency=medium
 
-  * DHCP for guests stays off a bridge that another DHCP server serves.
-  * Guests get the address of their bridge as DNS server, not one in the LAN.
-  * An update never takes the network of guests on vmbr1 away, and leaves a
-    vmbr1 alone that was set up by hand.
-  * Containers no longer show the disk of the host in df. Restart running
-    containers once.
-  * A container is only created or restored with a disk image, so its size
-    limit always applies. A conversion is compared before the old files go.
-  * Programs in new and restored containers keep their capabilities.
+  * New look: a calm dark theme, and a light one in the same style.
+  * Timely Cloud: connects a public website where people manage their own
+    servers, with a key of its own and limits that this host enforces.
+  * The Indonesian panel is translated completely.
+  * Messages no longer appear behind an open dialog, and a dialog stays open
+    when something went wrong.
+  * The virt-viewer download of SPICE VMs and the help are back in the menus.
+  * Containers no longer carry old lines about the identity of the host.
 
  -- TimelyVE <hi@yardansh.com>  $(date -R)
 EOF

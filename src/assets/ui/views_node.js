@@ -63,7 +63,7 @@ export function renderNodeView(t, host, toolbar) {
               <tr><td>CPU(s)</td><td>${t?.cpu_cores || 0} x <code>${esc(t?.cpu_model || "x86_64")}</code> (${t?.cpu_sockets || 1} Socket)</td></tr>
               <tr><td>Kernel Version</td><td><code>${esc(t?.kernel || "-")}</code></td></tr>
               <tr><td>Boot Mode</td><td><code>${esc(t?.boot_mode || "BIOS/UEFI")}</code></td></tr>
-              <tr><td>TimelyVE Version</td><td><code>timelyve ${esc(state.version || "1.0.1")} (100% Rust)</code></td></tr>
+              <tr><td>TimelyVE Version</td><td><code>timelyve ${esc(state.version || "1.1.0")} (100% Rust)</code></td></tr>
               <tr><td>Uptime &amp; Load</td><td>${formatUptime(t?.uptime_secs)} · Load: <code>${esc(loads)}</code></td></tr>
             </tbody></table>
             <table class="kv-table"><tbody>

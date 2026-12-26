@@ -94,7 +94,7 @@ export const state = {
   fwSubTab: "rules",
   lastPower: {},
   activeTaskId: "",
-  version: "1.0.1",
+  version: "1.1.0",
   authChecked: false,
   currentUser: "root",
   currentRole: "Administrator",

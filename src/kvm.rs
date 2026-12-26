@@ -2944,7 +2944,7 @@ pub fn start_vm_with_incoming(id: u32, incoming_port: Option<u16>) -> Result<(),
     cmd.args([
         "-name", &safe_vm_name,
         // Guest Host identity: fastfetch/DMI shows "Host: TimelyVE"
-        "-smbios", "type=0,vendor=Timely,version=1.0.1",
+        "-smbios", "type=0,vendor=Timely,version=1.1.0",
         "-smbios", "type=1,manufacturer=Timely,product=TimelyVE,family=TimelyVE",
         "-smbios", "type=2,manufacturer=Timely,product=TimelyVE",
         "-machine", &machine_arg,
