@@ -22,6 +22,9 @@ cat > "$STAGE/usr/share/doc/timelyve/changelog.Debian" <<EOF
 timelyve (${VERSION}) trixie; urgency=medium
 
   * New look: a calm dark theme, and a light one in the same style.
+  * Phones and tablets have a layout of their own: one menu for the actions,
+    tables as cards on phones, and the sections beside the page on a tablet
+    held sideways.
   * Timely Cloud: connects a public website where people manage their own
     servers, with a key of its own and limits that this host enforces.
   * The Indonesian panel is translated completely.
