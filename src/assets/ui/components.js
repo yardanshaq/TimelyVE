@@ -217,8 +217,8 @@ function enhanceTitle(el) {
 // routes the message into the view) and delegates rendering to here.
 export function showToast(msg, isErr = false, slot = null) {
   let host = slot || document.getElementById("toast-slot");
-  const dlg = document.querySelector("dialog[open]");
-  if (!slot && dlg) {
+  const dlg = [...document.querySelectorAll("dialog[open]")].at(-1);
+  if (dlg) {
     // Toast slot in body paints under a showModal() dialog (top layer).
     host = dlg.querySelector(":scope > .toast-slot");
     if (!host) {

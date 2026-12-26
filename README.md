@@ -69,6 +69,7 @@ the host sits behind a shared public IPv4 address.
 | **Storage & NAS** | Directory, NFS, CIFS, ZFS, and LVM-thin pools; mdadm/Btrfs/ZFS RAID; S.M.A.R.T. monitoring; Samba (SMB) shares |
 | **Cluster** | Multi-node clustering with a single-pane proxy, pinned TLS public keys between nodes (read over SSH), and atomic configuration sync |
 | **API** | REST API under `/api/v1`, including an asynchronous create-job API with honest provisioning stages |
+| **Timely Cloud** | Connects a public website where people manage their own servers: a key of its own, customers, and limits that this host enforces ([details](#timely-cloud)) |
 | **Safety rails** | Node reboot/shutdown and bulk power actions require typing the exact node name; guest IP/SSH details with copyable connection lines on every summary page |
 
 ## Quick install
@@ -174,6 +175,38 @@ Browser ──HTTPS :8006──▶ timely-proxy ──▶ timely-daemon ──�
 | `timely-guests` | Guest lifecycle management |
 | `timely` | Administration CLI |
 | `timely-installer` | Offline TUI installer used by the ISO |
+
+## Timely Cloud
+
+Under **Datacenter → Timely Cloud** you connect a public website where
+people manage their own servers, without an account in this panel. TimelyVE
+does not include that website; it gives it a small API and keeps the limits.
+
+- The website has **its own key**. It works for the requests below and for
+  nothing else: no other guest, no user, no setting of the host. Keep it on
+  the server of the website, never in the browser.
+- Each **customer** has limits for servers, CPU cores, memory and disk. The
+  website may set them. The limits for **all customers together** are set in
+  the panel only.
+- New servers are unprivileged containers on the private guest network, made
+  from the images you put on offer. A guest that exists already can be handed
+  to a customer, who can then start and stop it but not remove it.
+- Servers of different customers share the private guest network. Forward
+  ports under **Node → NAT Gateway**.
+
+Send `Authorization: TimelyCloud=<key>` with every request to `/api/v1/cloud`:
+
+| Request | What it does |
+| --- | --- |
+| `GET /info` | Version, images on offer, limits of a new customer |
+| `GET /customers`, `GET /customers/{id}` | Customers with limits, usage and servers |
+| `POST /customers` | `{"id":"ann","name":"Ann","limits":{"servers":2,"cores":2,"memory_mb":2048,"disk_gb":20}}`; without `limits`, those of a new customer |
+| `PUT /customers/{id}`, `DELETE /customers/{id}` | Change `name`, `limits`, `suspended`; remove a customer without servers |
+| `POST /customers/{id}/servers` | `{"label":"web","image":"debian/trixie","cores":1,"memory_mb":512,"disk_gb":5,"password":"…","ssh_key":"…"}` answers with a `job` |
+| `GET /jobs/{job}` | `stage`, `done`, `error` of a server that is being made |
+| `GET /customers/{id}/servers/{server}` | Status, address and usage |
+| `POST /customers/{id}/servers/{server}/{action}` | `start`, `stop`, `restart`, `kill` |
+| `DELETE /customers/{id}/servers/{server}` | Remove a stopped server and its disk |
 
 ## Building from source
 

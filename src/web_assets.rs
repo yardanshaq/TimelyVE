@@ -6,6 +6,8 @@ pub fn lookup(path: &str) -> Option<(&'static str, &'static [u8], bool)> {
         "/assets/app.css" => Some(("text/css; charset=utf-8", include_bytes!("assets/app.css"), false)),
         "/assets/app.js" => Some(("application/javascript; charset=utf-8", include_bytes!("assets/app.js"), false)),
         "/assets/ui/core.js" => Some(("application/javascript; charset=utf-8", include_bytes!("assets/ui/core.js"), false)),
+        "/assets/ui/i18n.js" => Some(("application/javascript; charset=utf-8", include_bytes!("assets/ui/i18n.js"), false)),
+        "/assets/ui/cloud.js" => Some(("application/javascript; charset=utf-8", include_bytes!("assets/ui/cloud.js"), false)),
         "/assets/ui/charts.js" => Some(("application/javascript; charset=utf-8", include_bytes!("assets/ui/charts.js"), false)),
         "/assets/ui/console.js" => Some(("application/javascript; charset=utf-8", include_bytes!("assets/ui/console.js"), false)),
         "/assets/ui/tree.js" => Some(("application/javascript; charset=utf-8", include_bytes!("assets/ui/tree.js"), false)),
@@ -41,6 +43,8 @@ mod tests {
         let js_paths = [
             "/assets/app.js",
             "/assets/ui/core.js",
+            "/assets/ui/i18n.js",
+            "/assets/ui/cloud.js",
             "/assets/ui/charts.js",
             "/assets/ui/console.js",
             "/assets/ui/tree.js",

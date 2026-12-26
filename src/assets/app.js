@@ -1,4 +1,4 @@
-import { $, api, applyDomI18n, applyUiLang, b64uToBytes, bumpAuthEpoch, bytesToB64u, enhanceDataTables, esc, flash, formatBytes, getAuthEpoch, getNotesKey, hydrateGuestRrd, loadUiPrefs, openQuickFormModal, pct, renderHelpContent, saveUiPref, setAuthErrCallback, setRenderMainCallback, state, storageQS, syncCtNetModeFields, syncVmNetModeFields, uiAlert, uiConfirm, uiConfirmId, uiPrompt, setMainHeading } from "./ui/core.js?v=20261226b";
+import { $, api, applyUiLang, b64uToBytes, bumpAuthEpoch, bytesToB64u, enhanceDataTables, esc, flash, formatBytes, getAuthEpoch, getNotesKey, hydrateGuestRrd, loadUiPrefs, openQuickFormModal, pct, renderHelpContent, saveUiPref, setAuthErrCallback, setRenderMainCallback, state, storageQS, syncCtNetModeFields, syncVmNetModeFields, uiAlert, uiConfirm, uiConfirmId, uiPrompt, setMainHeading } from "./ui/core.js?v=20261226b";
 import { appendShell, clearActiveRfb, closeActiveConsoles, connectInlineVnc, connectShell, getActiveRfb, getInlineRfb, getShellWs, hasActiveConsole, openVncConsole, renderShellPane, sendRfbCombo, setConsoleRenderMain } from "./ui/console.js?v=20261226b";
 import { initSplitters, renderContextNav, renderSearchPopover, renderTasksDock, renderTree } from "./ui/tree.js?v=20261226b";
 import { renderDatacenterView } from "./ui/views_dc.js?v=20261226b";
@@ -9,6 +9,7 @@ import { renderStorageView } from "./ui/views_storage.js?v=20261226b";
 import { handleRowEditSubmit, openRowEditor } from "./ui/row_editor.js?v=20261226b";
 import { bindWizards } from "./ui/wizards.js?v=20261226b";
 import { handleDcClick, handleDcSubmit } from "./ui/events_dc.js?v=20261226b";
+import { handleCloudClick, handleCloudSubmit } from "./ui/cloud.js?v=20261226b";
 import { handleNodeClick, handleNodeSubmit } from "./ui/events_node.js?v=20261226b";
 import { handleGuestClick, handleGuestSubmit, updateCloneSpaceWarn, updateMigrateSpaceWarn } from "./ui/events_guest.js?v=20261226b";
 import { initComponents } from "./ui/components.js?v=20261226b";
@@ -255,6 +256,7 @@ async function refreshAll(silent = false) {
       lazy.push(api("/node/usb").then((r) => { state.usbDevices = r.data || []; }).catch(loadFailed));
     }
     if (sc === "datacenter" && tb === "cpumodels") lazy.push(api("/cluster/cpu-models").then((r) => { state.cpuModels = r.data || []; }).catch(loadFailed));
+    if (sc === "datacenter" && tb === "cloud") lazy.push(api("/cloud").then((r) => { state.cloud = r.data; }).catch(loadFailed));
     if (sc === "datacenter" && tb === "metrics") lazy.push(api("/metrics/config").then((r) => { state.metricConfig = r.data || null; }).catch(loadFailed));
     if (sc === "localnet") {
       lazy.push(api("/network").then((r) => { state.interfaces = r.data || []; state.netPendingDiff = r.pending_diff || ""; }).catch(loadFailed));
@@ -408,19 +410,18 @@ async function refreshAll(silent = false) {
 // Shown above the page until the next refresh works, so that a list that did
 // not load does not look like an empty one.
 function loadNotices() {
-  const isId = state.uiLang === "id";
   const names = (list, why) => [...new Map(list.map((f) => [f.path.replace(/^\//, ""), f.message]))].map(([n, msg]) => `<code>${esc(n)}</code>${why ? ` (${esc(msg)})` : ""}`).join(", ");
   const failed = state.loadFailures.filter((f) => f.status !== 403);
   const denied = state.loadFailures.filter((f) => f.status === 403);
   let out = "";
   if (state.damagedFiles.length) {
-    out += `<div class="error-inline" id="damaged-files">${isId ? "File rusak atau tidak bisa dibaca. Isinya tampil kosong dan tidak akan ditimpa:" : "Damaged or unreadable files. Their content is shown as empty and is not overwritten:"} ${state.damagedFiles.map((f) => `<code>${esc(f)}</code>`).join(", ")}</div>`;
+    out += `<div class="error-inline" id="damaged-files">Damaged or unreadable files. Their content is shown as empty and is not overwritten: ${state.damagedFiles.map((f) => `<code>${esc(f)}</code>`).join(", ")}</div>`;
   }
   if (failed.length) {
-    out += `<div class="error-inline" id="load-failed">${isId ? "Gagal memuat, jadi daftarnya mungkin tidak lengkap:" : "Could not be loaded, so lists may be incomplete:"} ${names(failed, true)}</div>`;
+    out += `<div class="error-inline" id="load-failed">Could not be loaded, so lists may be incomplete: ${names(failed, true)}</div>`;
   }
   if (denied.length) {
-    out += `<p class="helper-text" id="load-denied">${isId ? "Tidak ditampilkan untuk peran kamu:" : "Not shown for your role:"} ${names(denied)}</p>`;
+    out += `<p class="helper-text" id="load-denied">Not shown for your role: ${names(denied)}</p>`;
   }
   return out;
 }
@@ -442,7 +443,7 @@ function syncLoginRealmUi() {
   const submit = $("#login-submit-btn");
   if (submit && submit.getAttribute("aria-busy") !== "true") {
     submit.textContent = isOidc
-      ? (state.uiLang === "id" ? "Login (pengalihan OpenID)" : "Login (OpenID redirect)")
+      ? "Login (OpenID redirect)"
       : "Login";
   }
 }
@@ -453,9 +454,9 @@ function setLoginBusy(busy) {
     submit.disabled = busy;
     submit.setAttribute("aria-busy", busy ? "true" : "false");
     submit.textContent = busy
-      ? (state.uiLang === "id" ? "Mohon tunggu..." : "Please wait...")
+      ? "Please wait..."
       : (state.loginOpenId
-          ? (state.uiLang === "id" ? "Login (pengalihan OpenID)" : "Login (OpenID redirect)")
+          ? "Login (OpenID redirect)"
           : "Login");
   }
 }
@@ -467,7 +468,7 @@ function clearLoginInvalid() {
 function showLoginError(msg, markInvalid = false) {
   const errEl = $("#login-error");
   if (errEl) {
-    const prefix = state.uiLang === "id" ? "Login gagal: " : "Login failed: ";
+    const prefix = "Login failed: ";
     const text = String(msg || "");
     errEl.textContent = text.toLowerCase().startsWith("login ") ? text : prefix + text;
     errEl.hidden = false;
@@ -483,10 +484,9 @@ function showLoginError(msg, markInvalid = false) {
 function syncTfaSubmitLabel() {
   const btn = $("#tfa-submit-btn");
   if (!btn || btn.getAttribute("aria-busy") === "true") return;
-  const isId = state.uiLang === "id";
   btn.textContent = state.tfaActiveTab === "webauthn"
-    ? (isId ? "Mulai tantangan WebAuthn" : "Start WebAuthn challenge")
-    : (isId ? "Konfirmasi Faktor Kedua" : "Confirm Second Factor");
+    ? "Start WebAuthn challenge"
+    : "Confirm Second Factor";
 }
 
 function selectTfaTab(tab, autoRun = false) {
@@ -545,9 +545,7 @@ async function runTfaWebauthn() {
   if (!pending) return;
   if (!window.PublicKeyCredential || !navigator.credentials?.get) {
     if (errEl) {
-      errEl.textContent = state.uiLang === "id"
-        ? "WebAuthn memerlukan HTTPS (atau localhost) pada browser yang didukung."
-        : "WebAuthn requires HTTPS (or localhost) in a supported browser.";
+      errEl.textContent = "WebAuthn requires HTTPS (or localhost) in a supported browser.";
       errEl.hidden = false;
     }
     return;
@@ -601,9 +599,7 @@ function openTfaModal(res) {
   const recInfo = $("#tfa-recovery-info");
   if (recInfo) {
     if (recCount !== null && recCount <= 3) {
-      recInfo.textContent = state.uiLang === "id"
-        ? `Tersisa ${recCount} kunci pemulihan. Buat ulang setelah login.`
-        : `${recCount} recovery key(s) remaining. Generate a new set after login.`;
+      recInfo.textContent = `${recCount} recovery key(s) remaining. Generate a new set after login.`;
       recInfo.hidden = false;
     } else {
       recInfo.hidden = true;
@@ -659,13 +655,6 @@ function renderAuth() {
     });
   }
   if ($("#logout-btn")) $("#logout-btn").hidden = !state.authed;
-  const pill = $("#user-pill");
-  if (pill) {
-    const host = state.telemetry?.hostname || "timelyve";
-    pill.textContent = state.authed
-      ? `${state.currentUser || "root"}@${host} (${state.currentRole || "Administrator"})`
-      : "Not logged in";
-  }
   const role = state.currentRole || "Administrator";
   const canCreate = state.authed && role !== "PVEAuditor";
   document.body.classList.toggle("role-administrator", state.authed && role === "Administrator");
@@ -737,7 +726,6 @@ function renderMain() {
   if (toolbarDraft.innerHTML !== state._lastToolbarHtml) {
     toolbar.innerHTML = toolbarDraft.innerHTML;
     state._lastToolbarHtml = toolbarDraft.innerHTML;
-    applyDomI18n(toolbar);
   }
   if (sameView && nextHtml === state._lastMainHtml) {
     state._lastViewKey = viewKey;
@@ -781,10 +769,6 @@ function renderMain() {
   syncVmNetModeFields($("#edit-vm-form"));
   syncCtNetModeFields($("#ct-edit-form"));
   enhanceDataTables(mainEl);
-  applyDomI18n(document.querySelector(".pve-context-pane") || document);
-  applyDomI18n(mainEl);
-  const dock = $("#pve-tasks-dock");
-  if (dock) applyDomI18n(dock);
 }
 
 
@@ -869,7 +853,7 @@ function syncThemeToggle(theme) {
   const btn = $("#toggle-theme-btn");
   if (btn) btn.setAttribute("aria-checked", dark ? "true" : "false");
   const lbl = $("#theme-toggle-label");
-  if (lbl) lbl.textContent = state.uiLang === "id" ? "Mode gelap" : "Dark mode";
+  if (lbl) lbl.textContent = "Dark mode";
 }
 
 function closeTopbarMenus(except) {
@@ -961,14 +945,14 @@ function bindEvents() {
     const code = (inputEl?.value || "").trim();
     const errEl = $("#tfa-error");
     if (!code) {
-      if (errEl) { errEl.textContent = state.uiLang === "id" ? "Kode verifikasi wajib diisi." : "Verification code is required."; errEl.hidden = false; }
+      if (errEl) { errEl.textContent = "Verification code is required."; errEl.hidden = false; }
       inputEl?.setAttribute("aria-invalid", "true");
       inputEl?.focus();
       return;
     }
     const submit = $("#tfa-submit-btn");
     if (errEl) errEl.hidden = true;
-    if (submit) { submit.disabled = true; submit.setAttribute("aria-busy", "true"); submit.textContent = state.uiLang === "id" ? "Mohon tunggu..." : "Please wait..."; }
+    if (submit) { submit.disabled = true; submit.setAttribute("aria-busy", "true"); submit.textContent = "Please wait..."; }
     try {
       const res = await api("/auth/tfa", "POST", {
         tfa_ticket: state.tfaPending.tfa_ticket,
@@ -1061,6 +1045,7 @@ function bindEvents() {
     state.scopeId = "datacenter";
     state.tab = "summary";
     state.lastCreatedToken = "";
+    state.lastCloudKey = "";
     state.lastTotpSecret = "";
     state.lastRecoveryCodes = [];
     state.clusterPeers = [];
@@ -1085,7 +1070,7 @@ function bindEvents() {
     if (!inTypingCtx && !e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector("dialog[open]")) {
       if (e.key === "?") {
         e.preventDefault();
-        if ($("#hm-title")) $("#hm-title").textContent = state.uiLang === "id" ? "Bantuan TimelyVE" : "TimelyVE Help";
+        if ($("#hm-title")) $("#hm-title").textContent = "TimelyVE Help";
         if ($("#hm-body")) $("#hm-body").innerHTML = renderHelpContent(state.scopeType, state.tab);
         $("#help-modal")?.showModal();
         return;
@@ -1102,7 +1087,7 @@ function bindEvents() {
       if (e.key === "r") {
         e.preventDefault();
         refreshAll();
-        flash(state.uiLang === "id" ? "Memuat ulang..." : "Refreshing...");
+        flash("Refreshing...");
         return;
       }
       if (e.key === "j" || e.key === "k") {
@@ -1507,8 +1492,9 @@ function bindEvents() {
       searchPop.hidden = true;
     }
 
-    if (e.target.id === "open-help-btn") {
-      if ($("#hm-title")) $("#hm-title").textContent = state.uiLang === "id" ? "Bantuan TimelyVE" : "TimelyVE Help";
+    if (e.target.closest?.("#open-help-btn")) {
+      closeTopbarMenus();
+      if ($("#hm-title")) $("#hm-title").textContent = "TimelyVE Help";
       if ($("#hm-body")) $("#hm-body").innerHTML = renderHelpContent(state.scopeType, state.tab);
       $("#help-modal")?.showModal();
       return;
@@ -1591,12 +1577,6 @@ function bindEvents() {
     const updSub = e.target.closest("[data-updates-sub]");
     if (updSub) {
       state.updatesSubTab = updSub.dataset.updatesSub || "packages";
-      renderMain();
-      return;
-    }
-    const lnSub = e.target.closest("[data-localnet-sub]");
-    if (lnSub) {
-      state.localnetSubTab = lnSub.dataset.localnetSub || "content";
       renderMain();
       return;
     }
@@ -1809,6 +1789,7 @@ function bindEvents() {
       state.historyRange = histRange.dataset.histRange;
       await refreshAll(); return;
     }
+    if (await handleCloudClick(e, evCtx)) return;
     if (await handleDcClick(e, evCtx)) return;
     if (await handleNodeClick(e, evCtx)) return;
     if (await handleGuestClick(e, evCtx)) return;
@@ -1869,8 +1850,10 @@ function bindEvents() {
 
   document.addEventListener("submit", async (e) => {
     const formId = e.target?.getAttribute?.("id") || "";
+    // Never as a page load: that would put the fields, passwords too, in the address.
+    if (e.target?.getAttribute?.("method") !== "dialog") e.preventDefault();
+    if (await handleCloudSubmit(e, evCtx)) return;
     const inQuickModal = Boolean(e.target?.closest?.("#quick-form-modal"));
-    const prevErr = state.error;
     if (formId === "row-edit-form") {
       e.preventDefault();
       try { await handleRowEditSubmit(e.target, refreshAll); }
@@ -1886,11 +1869,14 @@ function bindEvents() {
       inp.value = "";
       return;
     }
+    if (inQuickModal) state.error = "";
     const handled = (await handleDcSubmit(e, formId, evCtx))
       || (await handleNodeSubmit(e, formId, evCtx))
       || (await handleGuestSubmit(e, formId, evCtx));
-    if (handled && inQuickModal && (!state.error || state.error === prevErr)) {
-      $("#quick-form-modal")?.close();
+    if (handled && inQuickModal) {
+      // The page is behind the dialog, so an error is shown in front of it.
+      if (state.error) flash(state.error, true);
+      else $("#quick-form-modal")?.close();
     }
   });
 
@@ -1973,7 +1959,7 @@ async function boot() {
     const realms = Array.isArray(j.data) ? j.data : [];
     const sel = $("#login-realm");
     if (sel && realms.length) {
-      const pamTxt = state.uiLang === "id" ? "Autentikasi standar Linux PAM" : "Linux PAM standard authentication";
+      const pamTxt = "Linux PAM standard authentication";
       sel.innerHTML = `<option value="pam">${pamTxt}</option>` + realms.map((r) => `<option value="${r.kind === "oidc" ? `oidc:${esc(r.name)}` : esc(r.name)}">${esc(r.name)} (${esc((r.kind || "").toUpperCase())})</option>`).join("");
       syncLoginRealmUi();
     }

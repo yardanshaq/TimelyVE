@@ -105,13 +105,14 @@ export function renderVmView(t, host, toolbar) {
                 <button type="button" class="ctx-menu-item" id="inline-vnc-scale">Scale</button>
                 <button type="button" class="ctx-menu-item" id="inline-vnc-fs">Fullscreen</button>
                 <div class="ctx-menu-sep"></div>
+                ${vm.display === "spice" ? `<button type="button" class="ctx-menu-item" data-vm-spice="${vm.id}" ${vm.status === "running" ? "" : "disabled"}>Open in virt-viewer (SPICE)</button>` : ""}
                 <button type="button" class="ctx-menu-item" data-popout-vnc="${vm.id}">Pop-out Window</button>
                 <button type="button" class="ctx-menu-item" data-vm-vnc="${vm.id}" data-vm-name="${esc(vm.name)}">Pop-out Modal</button>
               </div>
             </details>
           </div></div>
           ${state.shellTarget === `serial:${vm.id}` ? renderShellPane(`serial:${vm.id}`) : `<div id="inline-vnc-screen" class="vnc-screen"></div>`}
-          <p class="helper-text" id="inline-vnc-status" style="margin-top:8px;">${vm.status === "running" ? `Ready on VNC port ${vm.vnc_port} &amp; Serial0 socket.${vm.display === "spice" ? ` SPICE listens on 127.0.0.1:${6100 + (vm.id % 500)} (use SSH tunnel for remote virt-viewer).` : ""} Click 'Connect noVNC' or 'Serial0 (xterm.js)'.` : `Start VM ${vm.id} first to open console.`}</p></section>`;
+          <p class="helper-text" id="inline-vnc-status" style="margin-top:8px;">${vm.status === "running" ? `Ready on VNC port ${vm.vnc_port} &amp; Serial0 socket.${vm.display === "spice" ? ` For SPICE, choose virt-viewer under More.` : ""} Click 'Connect noVNC' or 'Serial0 (xterm.js)'.` : `Start VM ${vm.id} first to open console.`}</p></section>`;
       } else if (state.tab === "monitor") {
         html = `<section class="panel"><div class="panel-head"><h2>VM ${vm.id} QEMU Monitor (HMP / QMP)</h2></div>
           <div class="shell-box" data-scroll-key="vm-monitor" style="height:260px;margin-bottom:10px;">${esc(state.monitorLog || "Type a QEMU monitor command below (e.g. info status, info block, info network, info balloon, sendkey ctrl-alt-delete)")}</div>

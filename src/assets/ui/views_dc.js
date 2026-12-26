@@ -1,5 +1,6 @@
 import { computePruneSim, esc, formatBytes, formatDateTime, formatTabTitle, formatTime, formatUptime, pct, renderFwRuleForm, renderFwRuleRows, renderNotesPanel, renderTableFilter, renderTagPills, sortArrow, sortRows, state } from "./core.js?v=20261226b";
 import { renderGuestsCard, renderRingGauge } from "./charts.js?v=20261226b";
+import { renderCloudView } from "./cloud.js?v=20261226b";
 
 export function renderDatacenterView(t, host, toolbar) {
   let heading = `${state.scopeType.toUpperCase()} - ${state.tab}`;
@@ -727,6 +728,8 @@ export function renderDatacenterView(t, host, toolbar) {
         </form>
         <div class="table-wrap"><table><thead><tr><th class="sortable-th" data-sort-tbody="tbl-cpumodels" data-sort-col-idx="0">ID</th><th class="sortable-th" data-sort-tbody="tbl-cpumodels" data-sort-col-idx="1">Reported Model</th><th>Flags</th><th>Phys Bits</th><th>Comment</th><th>Action</th></tr></thead>
         <tbody id="tbl-cpumodels">${(state.cpuModels || []).map((m) => `<tr><td><strong>${esc(m.id)}</strong></td><td><code>${esc(m.reported_model || "host")}</code></td><td><code>${esc(m.flags || "-")}</code></td><td><code>${esc(m.phys_bits || "-")}</code></td><td>${esc(m.comment || "-")}</td><td><button type="button" class="btn-danger btn-xs" data-cpumodel-del="${esc(m.id)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="6">No custom CPU models defined.</td></tr>`}</tbody></table></div></section>`;
+    } else if (state.tab === "cloud") {
+      html = renderCloudView();
     } else if (state.tab === "metrics") {
       const mc = state.metricConfig || { kind: "disabled", url: "", org: "", bucket: "", token: "", prefix: "timelyve" };
       html = `<section class="panel"><div class="panel-head"><h2>Metric Server (Prometheus + InfluxDB v2 / Graphite Export)</h2></div>

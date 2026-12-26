@@ -258,6 +258,7 @@ function allContextTabs() {
           { key: "firewall", label: "Log", subKey: "fwSubTab", subVal: "log" },
         ],
       },
+      { key: "cloud", label: "Timely Cloud" },
       { key: "metrics", label: "Metric Server" },
       { key: "mappings", label: "Resource Mappings" },
       { key: "cpumodels", label: "CPU Models" },
@@ -398,6 +399,17 @@ function allContextTabs() {
   ]);
 }
 
+/* On phones the tabs are one row to swipe: the open one must be in view. */
+let shownTab = "";
+function showActiveTab() {
+  const key = `${state.scopeType}:${state.scopeId}:${state.tab}`;
+  const nav = $("#context-nav");
+  const active = nav?.querySelector(".ctx-item.active, .ctx-row.active");
+  if (shownTab === key || !active) return;
+  shownTab = key;
+  if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft = active.offsetLeft - nav.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2;
+}
+
 export function renderContextNav() {
   const tree = getContextTabs();
   const flatKeys = new Set();
@@ -444,6 +456,7 @@ export function renderContextNav() {
       </div>${childHtml}`;
     })
     .join(""));
+  showActiveTab();
 }
 
 export function renderTasksDock() {

@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod backup;
 pub mod busy;
+pub mod cloud;
 pub mod cluster;
 pub mod console;
 pub mod ct_image;

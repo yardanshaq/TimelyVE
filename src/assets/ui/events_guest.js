@@ -632,7 +632,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
       return true;
-      return true;
     }
     if (formId === "guest-fw-opts-form") {
       e.preventDefault();
@@ -650,7 +649,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
       return true;
-      return true;
     }
     if (formId === "import-disk-form") {
       e.preventDefault();
@@ -660,7 +658,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         await api(`/vms/${state.scopeId}/import-disk`, "POST", { source_path: String(fd.get("source_path")) });
         state.openDrawer = ""; flash("Virtual disk imported & attached to VM."); await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
-      return true;
       return true;
     }
     if (formId === "cloudinit-form") {
@@ -685,7 +682,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         flash(res.live_reloaded ? "Cloud-Init ISO regenerated & reloaded into running VM." : "Cloud-Init ISO generated. Restart VM to apply.");
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
-      return true;
       return true;
     }
     if (formId === "edit-vm-form") {
@@ -722,7 +718,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         flash("Hardware updated."); await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
       return true;
-      return true;
     }
     if (formId === "vm-hotplug-form") {
       e.preventDefault();
@@ -743,7 +738,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
       return true;
-      return true;
     }
     if (formId === "vm-monitor-form") {
       e.preventDefault();
@@ -755,7 +749,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         state.monitorLog = `${state.monitorLog ? `${state.monitorLog}\n` : ""}(qemu) ${cmd}\n${res.output || "(ok)"}`;
         renderMain();
       } catch (err) { state.error = err.message; renderMain(); }
-      return true;
       return true;
     }
     if (formId === "move-disk-form") {
@@ -773,7 +766,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
       return true;
-      return true;
     }
     if (formId === "add-disk-form") {
       e.preventDefault();
@@ -788,7 +780,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         flash(r.message || "Extra disk attached.");
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
-      return true;
       return true;
     }
     if (formId === "add-vm-nic-form") {
@@ -810,7 +801,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         flash("Extra NIC attached (cold restart VM to activate).");
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
-      return true;
       return true;
     }
     if (formId === "ct-add-nic-form") {
@@ -839,7 +829,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
       return true;
-      return true;
     }
     if (formId === "vm-cdrom-form") {
       e.preventDefault();
@@ -851,7 +840,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         flash(res.message || "CD/DVD drive updated.");
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
-      return true;
       return true;
     }
     if (formId === "ct-vol-mp-form") {
@@ -871,7 +859,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
       return true;
-      return true;
     }
     if (formId === "ct-move-vol-form") {
       e.preventDefault();
@@ -888,7 +875,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
       return true;
-      return true;
     }
     if (formId === "ct-snap-form") {
       e.preventDefault();
@@ -901,7 +887,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         flash("CT snapshot created.");
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
-      return true;
       return true;
     }
     if (formId === "resize-disk-form") {
@@ -916,7 +901,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         flash("VM disk resized.");
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
-      return true;
       return true;
     }
     if (formId === "vm-options-form") {
@@ -947,7 +931,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
       return true;
-      return true;
     }
     if (formId === "snap-form") {
       e.preventDefault();
@@ -960,7 +943,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         });
         e.target.reset(); flash("Snapshot created."); await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
-      return true;
       return true;
     }
     if (formId === "ct-edit-form") {
@@ -1015,7 +997,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         await refreshAll();
       } catch (err) { state.error = err.message; renderMain(); }
       return true;
-      return true;
     }
     if (formId === "ct-resize-form") {
       e.preventDefault();
@@ -1041,7 +1022,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         const curBtn = $("#ct-resize-submit-btn");
         if (curBtn) { curBtn.disabled = false; curBtn.textContent = "Resize"; }
       }
-      return true;
       return true;
     }
     if (formId === "clone-modal-form") {
@@ -1074,7 +1054,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         await refreshAll();
       } catch (err) { await uiAlert("Clone Failed", err.message); }
       return true;
-      return true;
     }
     if (formId === "migrate-modal-form") {
       e.preventDefault();
@@ -1096,7 +1075,6 @@ export async function handleGuestSubmit(e, formId, ctx) {
         flash(res.message || "Migration initiated.");
         await refreshAll();
       } catch (err) { await uiAlert("Migration Failed", err.message); }
-      return true;
       return true;
     }
   return false;

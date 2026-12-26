@@ -226,12 +226,12 @@ fn sha256(msg: &[u8]) -> [u8; 32] {
     out
 }
 
-fn hash_secret_sha256(secret: &str) -> String {
+pub(crate) fn hash_secret_sha256(secret: &str) -> String {
     let hex: String = sha256(secret.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     format!("$sha256${hex}")
 }
 
-fn verify_secret_or_hash(plain: &str, stored: &str) -> bool {
+pub(crate) fn verify_secret_or_hash(plain: &str, stored: &str) -> bool {
     if let Some(expected_hex) = stored.strip_prefix("$sha256$") {
         let hex: String = sha256(plain.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
         constant_time_eq(&hex, expected_hex)

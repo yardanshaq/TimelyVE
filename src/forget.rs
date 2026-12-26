@@ -65,6 +65,7 @@ pub fn leftovers(guest: &GuestRef) -> Vec<&'static str> {
             GuestRef::Ct(name, _) => s.target_type == "ct" && s.ct_name.as_ref() == Some(name),
         })),
         ("firewall rules", crate::firewall::names_guest(guest)),
+        ("Timely Cloud", crate::cloud::has_guest(guest)),
         ("notes", crate::system::list_notes().keys().any(|k| k.strip_prefix("timely-notes:").unwrap_or(k) == note)),
     ]
     .into_iter()
@@ -84,6 +85,7 @@ pub fn guest(guest: &GuestRef) {
         ("permissions", crate::auth::forget_guest(guest)),
         ("backup schedules", crate::backup::forget_guest(guest)),
         ("firewall rules", crate::firewall::forget_guest(guest)),
+        ("Timely Cloud customer", crate::cloud::forget_guest(guest)),
         ("notes", crate::system::forget_note(&note)),
     ];
     for (what, res) in done {
